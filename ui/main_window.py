@@ -17,11 +17,11 @@ from preferences import CHOICES, parse_shortcut
 from session_history import enumerate_archives, inspect_archive
 from timers import GROUP
 from windows import COMBINED, PARTY, PERSONAL, TITLES
-from . import theme as t
+from . import ornaments, theme as t
 from .definitions import APP_NAME, APP_VERSION, MODES, fmt_clock, fmt_number, mode_label
 from .view import LAYOUTS, role_of
 from .widgets import (Choice, RankRows, ScrollArea, Section, Switch, Table, TimerRows, button, forget_measures,
-                      label, set_text, wrap_to_width)
+                      label, set_text, title, wrap_to_width)
 
 NO_CLASS = 'Choose class'
 BIG_ARCHIVE = 2_000_000  # bytes; larger ones are read without freezing the window
@@ -39,14 +39,18 @@ class MainWindow(tk.Frame):
         footer = tk.Label(self, textvariable=app.status, bg=t.NAV, fg=t.SOFT, font=t.font(13), anchor='w',
                           padx=t.px(16), pady=t.px(7))
         footer.pack(side='bottom', fill='x')
-        nav = tk.Frame(self, bg=t.NAV, width=t.px(204), padx=t.px(12), pady=t.px(20))
+        nav = tk.Frame(self, bg=t.NAV, width=t.px(204), padx=t.px(12), pady=t.px(16))
         nav.pack(side='left', fill='y')
         nav.pack_propagate(False)
-        label(nav, APP_NAME, 18, True).pack(anchor='w', padx=t.px(12), pady=(0, t.px(22)))
+        self.emblem = ornaments.emblem(nav)
+        tk.Label(nav, image=self.emblem, bg=t.NAV, bd=0).pack(pady=(0, t.px(4)))
+        for line, size in zip(APP_NAME.split(), (27, 20)):
+            title(nav, line, size).pack()
+        ornaments.rule(nav, t.px(150)).pack(pady=(t.px(8), t.px(12)))
         self.nav_buttons = {}
-        for page, title in self.NAV:
-            b = tk.Button(nav, text=title, command=lambda p=page: self.show_page(p), relief='flat', bd=0, anchor='w',
-                          padx=t.px(12), pady=t.px(9), activebackground=t.LINE, activeforeground='#FFFFFF',
+        for page, name in self.NAV:
+            b = tk.Button(nav, text=name, command=lambda p=page: self.show_page(p), relief='flat', bd=0, anchor='w',
+                          padx=t.px(12), pady=t.px(9), activebackground=t.LINE, activeforeground=t.ACCENT_TEXT,
                           highlightthickness=1, highlightbackground=t.NAV, highlightcolor=t.ACCENT, cursor='hand2')
             b.pack(fill='x', pady=1)
             self.nav_buttons[page] = b
@@ -75,7 +79,7 @@ class MainWindow(tk.Frame):
         self.selected_page = name
         for key, b in self.nav_buttons.items():
             on = key == name
-            b.configure(bg='#2C3641' if on else t.NAV, fg='#FFFFFF' if on else t.SOFT, font=t.font(15, on))
+            b.configure(bg=t.ACCENT_DARK if on else t.NAV, fg=t.ACCENT_TEXT if on else t.SOFT, font=t.font(15, on))
         self.pages[name].tkraise()
         self.pages[name].opened()
         if self.app.view is not None:
@@ -120,8 +124,9 @@ class Page(ScrollArea):
         super().__init__(parent)
         self.app = app
         self.head = tk.Frame(self.body, bg=t.BG)
-        self.head.pack(fill='x', pady=(0, t.px(16)))
-        label(self.head, self.TITLE, 26, True).pack(side='left')
+        self.head.pack(fill='x', pady=(0, t.px(6)))
+        title(self.head, self.TITLE, 28).pack(side='left')
+        ornaments.rule(self.body).pack(fill='x', pady=(0, t.px(14)))
         self.build()
 
     def build(self): ...
@@ -129,8 +134,8 @@ class Page(ScrollArea):
     def update_view(self, view): ...
     def refresh(self): ...
 
-    def section(self, title, parent=None):
-        s = Section(parent or self.body, title)
+    def section(self, name, parent=None):
+        s = Section(parent or self.body, name)
         s.pack(fill='x', pady=(0, t.px(16)))
         return s
 
@@ -236,7 +241,7 @@ class CombatPage(Page):
                               'No resists yet.')
         self.last_resist = label(section, '', color=t.WARN)
         self.last_resist.pack(fill='x', pady=(t.px(8), 0))
-        wrap_to_width(self.last_resist, section, t.px(36))
+        wrap_to_width(self.last_resist, section, t.px(2 * Section.PAD))
         return section
 
     def opened(self):
@@ -472,7 +477,8 @@ class SessionsPage(Page):
         columns = tk.Frame(self.body, bg=t.BG)
         columns.pack(fill='both', expand=True)
         columns.columnconfigure(1, weight=1)
-        side = tk.Frame(columns, bg=t.PANEL, padx=t.px(6), pady=t.px(6))
+        side = tk.Frame(columns, bg=t.PANEL, padx=t.px(14), pady=t.px(14))
+        ornaments.Frame(side, outside=t.BG)
         side.grid(row=0, column=0, sticky='nw', padx=(0, t.px(16)))
         bar = ttk.Scrollbar(side, orient='vertical')
         self.list = tk.Listbox(side, height=18, width=20, bg=t.PANEL, fg=t.INK, font=t.font(15), bd=0, relief='flat',
@@ -498,7 +504,7 @@ class SessionsPage(Page):
         note = tk.Label(self.result, textvariable=self.summary, bg=t.PANEL, fg=t.SOFT, font=t.font(13), justify='left',
                         anchor='w', padx=0, bd=0)
         note.pack(fill='x', pady=(0, t.px(10)))
-        wrap_to_width(note, self.result, t.px(36))
+        wrap_to_width(note, self.result, t.px(2 * Section.PAD))
         self.totals = Table(self.result, [('Player', 170), ('Damage', 80), ('Of total', 70), ('Mean DPS', 80),
                                           ('Healing', 80), ('Taken', 80)], 'No results.')
         self.totals.pack(fill='x')
@@ -680,7 +686,7 @@ class SettingsPage(Page):
         ttk.Entry(line, textvariable=app.tesseract, width=44, font=t.font(13)).pack(side='right', padx=t.px(8))
         line = tech.row('Technical details')
         self.details = tk.Label(tech, bg=t.PANEL, fg=t.SOFT, font=('Consolas', -t.px(13)), justify='left', anchor='w')
-        wrap_to_width(self.details, tech, t.px(36))
+        wrap_to_width(self.details, tech, t.px(2 * Section.PAD))
         self.details_button = button(line, 'Show', self.toggle_details)
         self.details_button.pack(side='right')
         self.refresh()

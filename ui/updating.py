@@ -9,7 +9,7 @@ from tkinter import messagebox
 import places
 import updates
 from .definitions import APP_NAME, APP_VERSION
-from .widgets import button, label, set_text
+from .widgets import button, label, set_text, title
 from . import theme as t
 
 log = logging.getLogger('mnm')
@@ -127,7 +127,7 @@ def ask_for_old_data(root: tk.Tk, search, inspect, bring) -> bool:
     root.title(APP_NAME)
     body = tk.Frame(root, bg=t.BG, padx=t.px(28), pady=t.px(24))
     body.pack(fill='both', expand=True)
-    label(body, 'Bring the history of the previous version?', 20, True).pack(anchor='w')
+    title(body, 'Bring the history of the previous version?', 20).pack(anchor='w')
     note = label(body, 'The sessions, the party and the settings are copied to the installed app. '
                        'The old folder is not changed.', 14, color=t.SOFT)
     note.configure(wraplength=t.px(560), justify='left')

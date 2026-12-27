@@ -149,6 +149,22 @@ def main(first, following):
     assert EXE.exists() and (Path.home() / 'Desktop' / 'MnM Companion.lnk').exists()
     print('ok   installed', flush=True)
 
+    # The app's own fonts load without being installed in Windows.
+    check = SHOTS / 'fonts.py'
+    check.write_text('''import sys
+from pathlib import Path
+import tkinter as tk
+from tkinter import font
+from ui import theme
+root = tk.Tk()
+theme.setup(root)
+Path(sys.argv[1]).write_text(", ".join(font.Font(font=f).actual("family") for f in (theme.font(14), theme.title_font(20))))
+''')
+    subprocess.run([EXE, check, SHOTS / 'fonts.txt'], timeout=60, cwd=APP)
+    text = (SHOTS / 'fonts.txt').read_text() if (SHOTS / 'fonts.txt').exists() else 'nothing'
+    assert text == 'Companion Pixel, Companion Blackletter', text
+    print('ok   the fonts', flush=True)
+
     # The Tesseract that comes with it reads, both ways the app can use it.
     check = SHOTS / 'read.py'
     check.write_text('''import sys
@@ -283,7 +299,7 @@ def from_beta5(beta5, following):
             assert user32.GetForegroundWindow() == window, 'the overlay took the keyboard from the game'
         game_in_front()
         # Medium sizes times 1.25: five buttons of 32, from the right end of a bar of 438.
-        plus, stop, middle = 400 + 438 - 10 - 32 * 4 + 16 - 4 * 3 - 6, 400 + 438 - 10 - 32 - 4 - 16, 60 + 8 + 16
+        plus, stop, middle = 400 + 438 - 15 - 32 * 4 + 16 - 4 * 3 - 6, 400 + 438 - 15 - 32 - 4 - 16, 60 + 10 + 16
         click(plus, middle)
         shoot('b3-expanded')
         assert saved()['overlay_level'] == 'expanded', saved()
@@ -325,11 +341,11 @@ def published(older, latest):
     handle = wait('the old version opens', app_window(older))
     time.sleep(8)
     shoot('6-button')
-    # The update button is just above the blue one.
+    # The update button is just above the golden one.
     image, (left, top) = ImageGrab.grab().convert('RGB'), corner(handle)
-    blue = [y for y in range(top + 100, image.height) if image.getpixel((left + 40, y)) == (0x8C, 0xC2, 0xEE)]
+    golden = [y for y in range(top + 100, image.height) if image.getpixel((left + 40, y)) == (0xF0, 0xC7, 0x5E)]
     user32.SetForegroundWindow(handle)
-    click(left + 90, blue[0] - 25)
+    click(left + 90, golden[0] - 25)
     question = wait('asks before installing', titled('Update'))
     shoot('7-question')
     press(question, 0x0D)

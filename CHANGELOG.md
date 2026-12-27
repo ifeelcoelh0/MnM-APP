@@ -1,5 +1,13 @@
 # History of M&M Companion (formerly M&M Party Meter)
 
+## v0.9.0-beta7: A castle at night
+
+A new look, in the style of the gothic games of the 16-bit consoles. What the app reads and counts is the same.
+
+- Pixel art: a castle in front of the moon, stepped frames, bats, and bars made of segments. The icon is new too.
+- Two new fonts, included in the app: blackletter for the titles and plain pixel letters for everything else, so that numbers and timers stay easy to read in the middle of a fight.
+- Night violet, crimson and candle gold. In the ranking your name is golden and your bar is crimson; timers are golden and turn red when they are about to end.
+
 ## v0.9.0-beta6: New overlay, and everything in English
 
 **Overlay**

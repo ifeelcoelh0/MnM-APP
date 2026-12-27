@@ -1,4 +1,4 @@
-"""Windows-only services: screen scale, click-through, shortcuts and sound.
+"""Windows-only services: screen scale, click-through, shortcuts, fonts and sound.
 
 Each one does nothing on other systems, and a failure never stops the app.
 """
@@ -20,6 +20,7 @@ GWL_EXSTYLE, GA_ROOT = -20, 2
 EX_TRANSPARENT, EX_TOOLWINDOW, EX_LAYERED, EX_NOACTIVATE = 0x20, 0x80, 0x80000, 0x08000000
 BELOW_NORMAL = 0x4000
 WM_QUIT, WM_HOTKEY, MOD_NOREPEAT = 0x0012, 0x0312, 0x4000
+_fonts = set()  # already loaded
 TONES = {'ending': ((880, 110), (880, 110)), 'broken': ((988, 120), (740, 200)), 'resist': ((440, 160),)}
 
 
@@ -35,6 +36,22 @@ def use_real_pixels():
             ctypes.windll.user32.SetProcessDPIAware()
         except (AttributeError, OSError) as exc:
             log.warning('Screen scale not set: %s', exc)
+
+
+def add_fonts(folder):
+    """The app's own fonts, only for this program: nothing is installed in Windows."""
+    if not WINDOWS:
+        return
+    try:
+        add = ctypes.windll.gdi32.AddFontResourceExW
+        add.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_void_p]
+        for file in sorted(folder.glob('*.ttf')):
+            if file not in _fonts and add(str(file), 0x10, None):  # 0x10: private
+                _fonts.add(file)
+            elif file not in _fonts:
+                log.warning('Font not loaded: %s', file.name)
+    except (AttributeError, OSError) as exc:
+        log.warning('Fonts not loaded: %s', exc)
 
 
 def let_the_game_go_first():

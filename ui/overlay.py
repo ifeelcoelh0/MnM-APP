@@ -10,13 +10,13 @@ import tkinter as tk
 import native
 from preferences import CHOICES
 from windows import TITLES, covered
-from . import theme as t
+from . import ornaments, theme as t
 from .definitions import MODES, mode_label
 from .view import details
 from .widgets import IconButton, RankRows, TableRows, TimerRows, fit, set_text, wrap_to_width
 
 WIDTH = 350
-SIZES = {'Small': 0.85, 'Medium': 1.0, 'Large': 1.25}
+SIZES = {'Small': 0.9, 'Medium': 1.0, 'Large': 1.25}
 LEVELS = CHOICES['overlay_level'][0]
 MINIMIZED, NORMAL, EXPANDED = LEVELS
 MAX_TIMERS = {NORMAL: 6, EXPANDED: 4}
@@ -62,7 +62,8 @@ class Bar(Window):
         def u(size):
             return t.px(size * factor)
         pad = u(8)
-        self.configure(padx=pad, pady=u(6))
+        self.configure(padx=pad + u(4), pady=u(8))
+        ornaments.Frame(self, factor)
         top, size = tk.Frame(self, bg=t.NAV), u(26)
         top.pack(fill='x')
         grip = tk.Canvas(top, width=pad, height=size, bg=t.NAV, highlightthickness=0, bd=0)
@@ -76,7 +77,7 @@ class Bar(Window):
         self.fight, self.line = part(top, 15, False, t.SOFT), part(self, 13, False, t.MUTED)
         self.unit.configure(text='DPS')
         self.dps.pack(side='left')
-        self.unit.pack(side='left', padx=(u(4), 0), pady=(u(4), 0))
+        self.unit.pack(side='left', padx=(u(4), 0), pady=(u(3), 0))
         self.buttons = {}
         buttons = tk.Frame(top, bg=t.NAV)
         buttons.pack(side='right')
@@ -87,7 +88,7 @@ class Bar(Window):
             b = self.buttons[name] = IconButton(buttons, icon, command, size, overlay.set_hint)
             b.pack(side='left', padx=(pad if name == 'run' else u(3), 0))
         self.fight.pack(side='right', padx=(0, pad))
-        self.room = t.px(WIDTH * factor) - 2 * pad
+        self.room = t.px(WIDTH * factor) - 2 * (pad + u(4))
         tk.Frame(self, bg=t.NAV, width=self.room, height=u(4)).pack()  # the width of the body
         self.line.pack(fill='x')
         self.line_font = t.font(13, False, factor)
@@ -122,9 +123,10 @@ class Body(Window):
     """Timers and party; expanded, also the user's damage, misses, resists and healing."""
     def __init__(self, overlay, factor):
         super().__init__(overlay.app, 'M&M Overlay details')
-        pad = t.px(12 * factor)
+        pad = t.px(14 * factor)
         inner = t.px(WIDTH * factor) - 2 * pad
-        self.configure(padx=pad, pady=t.px(10 * factor))
+        self.configure(padx=pad, pady=t.px(12 * factor))
+        ornaments.Frame(self, factor)
         self.gap = t.px(12 * factor)
         self.alert = tk.Label(self, bg=t.NAV, fg=t.WARN, font=t.font(14, True, factor), anchor='w', justify='left',
                               bd=0, padx=0, pady=0, wraplength=inner)
