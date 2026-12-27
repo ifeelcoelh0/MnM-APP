@@ -158,6 +158,15 @@ class Interface(AppCase):
             theme.setup(self.ui.root)
         self.assertEqual((theme.font(14)[0], theme.font(14, True)[2], theme.title_font(20)[0]), ('Segoe UI', 'bold', 'Segoe UI'))
 
+    def test_the_frame_of_a_button_follows_it(self):
+        from ui.widgets import button
+        b = button(self.ui.root, 'Go', lambda: None)
+        self.assertFalse(b.winfo_manager())
+        b.pack()
+        self.assertTrue(b.edge.winfo_manager() and b.winfo_manager())
+        b.pack_forget()
+        self.assertFalse(b.edge.winfo_manager())
+
     def test_bars_fill_whole_segments(self):
         from ui.widgets import RankRows
         rows = RankRows(self.ui.root, width=240)
