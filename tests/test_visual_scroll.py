@@ -10,7 +10,7 @@ def make_frames():
     width, height = 450, 260
     a = Image.new('RGB', (width, height), '#120C0B')
     drawer = ImageDraw.Draw(a)
-    font=ImageFont.truetype('DejaVuSans.ttf',14)
+    font=ImageFont.load_default(14)  # the same on every system
     for i in range(10):
         drawer.text((7, 28 + 18*i), f'Your spell number {15+i} hits monster {i} for {15+i*i} points.', fill='white',font=font)
     b = Image.new('RGB', (width, height), '#120C0B')
