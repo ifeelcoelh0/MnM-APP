@@ -733,7 +733,7 @@ class ShortcutButton(tk.Frame):
         self.button = button(self, app.prefs['shortcuts'][action], self.listen)
         self.button.configure(width=16)
         self.button.pack()
-        self.button.bind('<FocusOut>', lambda _: self.show())
+        self.button.bind('<FocusOut>', lambda _: self.show(), add='+')
 
     def show(self):
         self.button.unbind('<KeyPress>')

@@ -22,13 +22,28 @@ def title(parent, text, size):
     return whole
 
 
+class Button(tk.Button):
+    """A button in a frame of its own: Windows does not draw coloured borders on
+    buttons. Placing or removing the button places or removes the frame."""
+    def __init__(self, parent, line, **options):
+        self.line, self.edge = line, tk.Frame(parent, bg=line)
+        super().__init__(self.edge, relief='flat', bd=0, highlightthickness=0, cursor='hand2', **options)
+        tk.Button.pack(self, fill='both', expand=True, padx=t.px(2), pady=t.px(2))
+        for name in ('pack', 'pack_forget', 'grid', 'grid_forget', 'winfo_manager'):
+            setattr(self, name, getattr(self.edge, name))
+        self.bind('<FocusIn>', lambda _: self.edge.configure(bg=t.INK))
+        self.bind('<FocusOut>', lambda _: self.edge.configure(bg=self.line))
+
+    def outline(self, color):
+        self.line = color
+        self.edge.configure(bg=color)
+
+
 def button(parent, text, command, primary=False):
     colors = (t.ACCENT, t.ACCENT_INK, t.ACCENT_HOVER) if primary else (t.BUTTON, t.INK, t.LINE)
-    return tk.Button(parent, text=text, command=command, font=t.font(14, primary), relief='flat', bd=0,
-                     bg=colors[0], fg=colors[1], activebackground=colors[2], activeforeground=colors[1],
-                     disabledforeground=t.MUTED, highlightthickness=t.px(2), highlightcolor=t.INK,
-                     highlightbackground=colors[0] if primary else t.BUTTON_LINE,
-                     padx=t.px(14), pady=t.px(6), cursor='hand2')
+    return Button(parent, colors[0] if primary else t.BUTTON_LINE, text=text, command=command, font=t.font(14, primary),
+                  bg=colors[0], fg=colors[1], activebackground=colors[2], activeforeground=colors[1],
+                  disabledforeground=t.MUTED, padx=t.px(14), pady=t.px(6))
 
 
 def set_text(widget, text, **options):
@@ -61,8 +76,8 @@ class Choice(tk.Frame):
         for value, b in self.buttons.items():
             on = value == chosen
             b.configure(bg=t.ACCENT_DARK if on else t.BUTTON, fg=t.ACCENT_TEXT if on else t.INK,
-                        activebackground=t.ACCENT_DARK if on else t.LINE,
-                        highlightbackground=t.ACCENT if on else t.BUTTON_LINE)
+                        activebackground=t.ACCENT_DARK if on else t.LINE)
+            b.outline(t.ACCENT if on else t.BUTTON_LINE)
 
 
 class Switch(Choice):
@@ -81,8 +96,8 @@ class Switch(Choice):
     def show(self, on):
         self.on = on
         self.button.configure(text='On' if on else 'Off', bg=t.ACCENT_DARK if on else t.BUTTON,
-                              fg=t.ACCENT_TEXT if on else t.INK, activebackground=t.ACCENT_DARK if on else t.LINE,
-                              highlightbackground=t.ACCENT if on else t.BUTTON_LINE)
+                              fg=t.ACCENT_TEXT if on else t.INK, activebackground=t.ACCENT_DARK if on else t.LINE)
+        self.button.outline(t.ACCENT if on else t.BUTTON_LINE)
 
 
 class Section(tk.Frame):
@@ -120,7 +135,7 @@ class Table(ttk.Treeview):
         for name, (title, width) in zip(names, columns):
             side = 'w' if name == '0' else 'e'
             self.heading(name, text=title, anchor=side)
-            self.column(name, width=t.px(width), minwidth=t.px(40), anchor=side, stretch=True)
+            self.column(name, width=t.px(width), minwidth=width_of(title, t.font(13)) + t.px(12), anchor=side, stretch=True)
 
     def show_rows(self, rows):
         rows = [tuple(map(str, r)) for r in rows] or [(self.empty,)]
