@@ -59,4 +59,4 @@ Em **Definições → Diagnóstico**, exporta o diagnóstico: inclui as linhas q
 
 - Python 3.12: `pip install -r requirements.txt` e `python app.py`. Assim os dados ficam em `data/`, ao lado do código.
 - Testes: `python -m unittest discover -s tests`.
-- Instalador: `python3 build/build_windows.py`, em Linux. No GitHub, a ação **Windows** constrói-o e experimenta-o; uma etiqueta `v…` publica a versão.
+- Instalador: `python3 build/build_windows.py`, em Linux. No GitHub, a ação **Windows** constrói-o e experimenta-o; para publicar uma versão, muda `APP_VERSION`, e em **Actions → Windows** carrega em **Run workflow**.

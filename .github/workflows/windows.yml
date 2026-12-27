@@ -1,11 +1,12 @@
 name: Windows
 # Every change is tested and the installer is tried on a clean Windows.
-# A tag such as v0.9.0-beta5 also publishes that version, only if all passes.
+# Publishing is a separate decision: run this by hand (Actions, Windows, Run
+# workflow). It publishes the version in ui/definitions.py, only if all passes.
 on:
   push:
     branches: ['**']
-    tags: ['v*']
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
@@ -57,7 +58,7 @@ jobs:
         with: {name: screenshots, path: shots, retention-days: 14}
 
   publish:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     needs: [tests, try]
     runs-on: ubuntu-24.04
     permissions:
@@ -69,10 +70,9 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
         run: |
-          test "v$(jq -r .version dist/latest.json)" = "$TAG"
-          gh release create "$TAG" dist/MnM_Companion_Instalador.exe dist/latest.json --latest --title "M&M Companion ${TAG#v}" \
+          TAG="v$(jq -r .version dist/latest.json)"
+          gh release create "$TAG" dist/MnM_Companion_Instalador.exe dist/latest.json --latest --target "$GITHUB_SHA" --title "M&M Companion ${TAG#v}" \
             --notes "Descarrega **MnM_Companion_Instalador.exe** e abre-o. Quem já tem a app instalada só precisa do botão Atualizar. As mudanças estão no CHANGELOG.md."
 
   try-published:  # the update button of an older app, with the real download
