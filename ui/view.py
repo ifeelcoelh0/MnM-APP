@@ -84,7 +84,7 @@ def rank_rows(report, app) -> list[tuple]:
     for who, value, active in rows:
         me = who == app.config.player_name
         shown.append((who if active else f'{who} (left)', fmt_number(float(value) if 'PS' in mode else value),
-                      round(value / top, 3), t.ACCENT if me else t.OTHER_BAR if active else t.FORMER_BAR, me))
+                      round(value / top, 3), t.BLOOD if me else t.OTHER_BAR if active else t.FORMER_BAR, me))
     return shown
 
 

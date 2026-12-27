@@ -41,7 +41,7 @@ from ui.main_window import MainWindow
 from ui.overlay import LEVELS, Overlay
 from ui.definitions import APP_NAME, APP_VERSION, MODES, OLD_MODES, fmt_number
 from ui.updating import Updater, ask_for_old_data
-from ui import view as views
+from ui import theme as ui_theme, view as views
 
 DATA = places.DATA
 CONFIG_FILE = DATA / 'config.json'
@@ -1049,14 +1049,14 @@ class App:
         win.configure(bg='black')
         canvas = tk.Canvas(win, bg='black', highlightthickness=0, cursor='cross')
         canvas.pack(fill='both', expand=True)
-        canvas.create_text(win.winfo_screenwidth() // 2, 80, fill='white', font=('Segoe UI', 20),
+        canvas.create_text(win.winfo_screenwidth() // 2, 80, fill='white', font=ui_theme.font(28),
                            text=f'Draw a rectangle around the {TITLES[window].lower()}. Esc cancels.')
         start = [0, 0]
         box = [None]
         middle = []
         def press(ev):
             start[:] = [ev.x, ev.y]
-            box[0] = canvas.create_rectangle(ev.x, ev.y, ev.x, ev.y, outline='#00FFFF', width=3)
+            box[0] = canvas.create_rectangle(ev.x, ev.y, ev.x, ev.y, outline=ui_theme.ACCENT, width=3)
         def move(ev):
             if box[0]: canvas.coords(box[0], start[0], start[1], ev.x, ev.y)
         def release(ev):

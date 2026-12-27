@@ -1,22 +1,31 @@
-"""Colours, sizes and widget styles. Sizes are in design pixels (100% scale)."""
+"""Colours, fonts and widget styles: a 16-bit castle at night. Sizes are in design pixels (100% scale)."""
 from __future__ import annotations
 import tkinter as tk
 from tkinter import font as tkfont, ttk
 
-BG, NAV, PANEL, LINE = '#15191E', '#101418', '#1E242B', '#303843'
-INK, SOFT, MUTED = '#E9EDF2', '#C3CCD6', '#A9B4C1'
-BUTTON, BUTTON_LINE, TRACK, OTHER_BAR, FORMER_BAR = '#28303A', '#465160', '#36404C', '#66768A', '#4A5563'
-ACCENT, ACCENT_INK, ACCENT_DARK, ACCENT_TEXT = '#8CC2EE', '#10202E', '#223D55', '#D3E9FB'
-WARN = '#F6B263'
+import native
+from places import FONTS
 
-_scale, _family = 1.0, 'Segoe UI'
+BG, NAV, PANEL, LINE = '#120D1E', '#0B0815', '#1B1430', '#3B2D5E'
+INK, SOFT, MUTED = '#F2ECFF', '#CFC4E8', '#A99BCB'
+BUTTON, BUTTON_LINE, TRACK, OTHER_BAR, FORMER_BAR = '#2A1F49', '#66509C', '#2F2450', '#7B66B8', '#4C3F75'
+ACCENT, ACCENT_INK, ACCENT_HOVER, ACCENT_DARK, ACCENT_TEXT = '#F0C75E', '#1B1230', '#FFDD8A', '#6B1839', '#FFE6B0'
+WARN, BLOOD = '#FF6B5E', '#E8456B'
+EDGE_LIGHT, EDGE_DARK = '#AA9AD9', '#392F55'  # of the frames
+
+# (family, size at which one pixel of the letters is one pixel of the screen, enlargement)
+TEXT, TITLE = ('Companion Pixel', 16, 1.14), ('Companion Blackletter', 21, 1.5)
+FALLBACK = ('Segoe UI', 'Inter', 'DejaVu Sans')
+_scale, _text, _title = 1.0, TEXT, TITLE
 
 
 def setup(root: tk.Tk):
-    global _scale, _family
+    global _scale, _text, _title
     _scale = max(1.0, root.winfo_fpixels('1i') / 96)
+    native.add_fonts(FONTS)
     families = set(tkfont.families(root))
-    _family = next((f for f in ('Segoe UI', 'Inter', 'DejaVu Sans') if f in families), 'TkDefaultFont')
+    plain = next((f for f in FALLBACK if f in families), 'TkDefaultFont'), 1, 1.0  # the app opens without its fonts
+    _text, _title = (face if face[0] in families else plain for face in (TEXT, TITLE))
     root.configure(bg=BG)
     root.option_add('*TCombobox*Listbox.background', BUTTON)
     root.option_add('*TCombobox*Listbox.foreground', INK)
@@ -55,6 +64,19 @@ def px(size: float) -> int:
     return round(size * _scale)
 
 
+def _pixels(face, size, factor) -> int:
+    """The exact multiple of the pixels of the letters when it is near: there they are sharpest."""
+    _, grid, enlarge = face
+    wanted = size * _scale * factor * enlarge
+    whole = max(1, round(wanted / grid)) * grid
+    return whole if abs(wanted - whole) <= 0.14 * whole or wanted < whole == grid else round(wanted)
+
+
 def font(size: float, bold=False, factor=1.0):
-    """Negative: pixels, so that text and drawings always grow together."""
-    return (_family, -max(8, round(size * _scale * factor)), 'bold' if bold else 'normal')
+    """Negative: pixels, so that text and drawings always grow together.
+    The pixel letters have a single weight; `bold` only counts without them."""
+    return (_text[0], -max(8, _pixels(_text, size, factor)), 'bold' if bold and _text is not TEXT else 'normal')
+
+
+def title_font(size: float, factor=1.0):
+    return (_title[0], -_pixels(_title, size, factor), 'normal')

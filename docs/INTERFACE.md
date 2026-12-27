@@ -8,10 +8,18 @@
 | `ui/main_window.py` | The four pages; only the visible one is refreshed |
 | `ui/overlay.py` | The clickable bar and the click-through body under it: place, size, session buttons, covered-area warning |
 | `ui/widgets.py`, `ui/theme.py` | Parts and colours. Sizes are pixels at 100%, multiplied by the scale of the screen |
+| `ui/ornaments.py` | Frames, rules, bar segments, the castle and the app icon, all drawn by code |
+| `fonts/` | The two pixel fonts; `native.add_fonts` loads them only for the app |
 | `personal.py` | The user's numbers, added up as they arrive |
 | `alerts.py` | When to warn |
 | `preferences.py` | Settings, accepted values and defaults; also converts what the Portuguese versions saved |
 | `native.py` | What only exists on Windows; does nothing on other systems |
+
+Look:
+
+- Blackletter only in titles (`widgets.title`). Everything that is read during a fight uses `theme.font`.
+- Decoration stays in the margins and never goes behind text. It is drawn again only when a size changes.
+- The fonts are sharpest at whole multiples of their grid, so `theme.font` prefers those sizes. They have one weight: emphasis is a colour, not bold.
 
 Rules:
 

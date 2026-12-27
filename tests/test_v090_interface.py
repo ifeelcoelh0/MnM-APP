@@ -150,6 +150,24 @@ class Interface(AppCase):
         while self.ui.root.tk.dooneevent(_tkinter.DONT_WAIT):
             self.assertLess(time.time(), end, 'the window never stops redrawing')
 
+    def test_the_app_opens_without_its_fonts(self):
+        from tkinter import font as tkfont
+        from ui import theme
+        self.addCleanup(theme.setup, self.ui.root)
+        with mock.patch.object(tkfont, 'families', return_value=('Segoe UI',)):
+            theme.setup(self.ui.root)
+        self.assertEqual((theme.font(14)[0], theme.font(14, True)[2], theme.title_font(20)[0]), ('Segoe UI', 'bold', 'Segoe UI'))
+
+    def test_bars_fill_whole_segments(self):
+        from ui.widgets import RankRows
+        rows = RankRows(self.ui.root, width=240)
+        rows.show([(str(part), '1', part, '#FFFFFF', False) for part in (0, 0.001, 0.5, 1)])
+        track = [rows.coords(items[2]) for items in rows._items]
+        filled = [rows.coords(items[3])[2] for items in rows._items]
+        step = rows.u(8)
+        self.assertEqual((filled[0], filled[1], filled[3]), (0, step, 240))
+        self.assertEqual((filled[2] % step, {(x[0], x[2]) for x in track}), (0, {(0, 240)}))
+
     def test_every_class_and_page_settles(self):
         app, now = self.ui, time.time()
         app.ingest_lines(['You hit a tundra wolf for 50 points of damage.', 'a tundra wolf resisted your Omen of Lethargy V.',

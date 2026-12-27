@@ -56,6 +56,10 @@ A small bar that you can always click. Everything under it lets your clicks thro
 
 They start when the game shows the message of the effect, or by hand in **Combat → Start by hand**. "Estimated" means that the duration comes from the ability list and the game does not confirm the end. Timers are lost when the app closes.
 
+## Fonts
+
+The two pixel fonts are changed copies of Jersey 10 and Jacquard 12, under the SIL Open Font Licence. Details in `fonts/README.md`.
+
 ## Ability list
 
 18 classes, with community data. It may have mistakes or be out of date, and many abilities have no duration. **Settings → Abilities → Import** takes CSV or JSON; there is an example in `abilities/import_example.csv`. The licence (CC BY-NC-SA 4.0, no commercial use) is in `abilities/DATA_LICENCE.md` and must travel with the data.

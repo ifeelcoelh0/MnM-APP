@@ -1,10 +1,11 @@
 """Small building blocks. Each one redraws only what changed since the last call."""
 from __future__ import annotations
 from functools import lru_cache
+import re
 import tkinter as tk
 from tkinter import font as tkfont, ttk
 
-from . import theme as t
+from . import ornaments, theme as t
 
 
 def label(parent, text='', size=14, bold=False, color=t.INK, **kw):
@@ -12,13 +13,22 @@ def label(parent, text='', size=14, bold=False, color=t.INK, **kw):
                     padx=0, pady=0, anchor='w', justify='left', **kw)
 
 
+def title(parent, text, size):
+    """Blackletter, with the first letter in red, as in manuscripts."""
+    whole = tk.Frame(parent, bg=parent.cget('bg'))
+    for part, color in ((text[:1], t.BLOOD), (text[1:], t.INK)):
+        tk.Label(whole, text=part, font=t.title_font(size), fg=color, bg=whole.cget('bg'), bd=0, padx=0,
+                 pady=0).pack(side='left')
+    return whole
+
+
 def button(parent, text, command, primary=False):
-    colors = (t.ACCENT, t.ACCENT_INK, '#A9D2F4') if primary else (t.BUTTON, t.INK, t.LINE)
+    colors = (t.ACCENT, t.ACCENT_INK, t.ACCENT_HOVER) if primary else (t.BUTTON, t.INK, t.LINE)
     return tk.Button(parent, text=text, command=command, font=t.font(14, primary), relief='flat', bd=0,
                      bg=colors[0], fg=colors[1], activebackground=colors[2], activeforeground=colors[1],
-                     disabledforeground=t.MUTED, highlightthickness=1, highlightcolor=t.INK,
+                     disabledforeground=t.MUTED, highlightthickness=t.px(2), highlightcolor=t.INK,
                      highlightbackground=colors[0] if primary else t.BUTTON_LINE,
-                     padx=t.px(14), pady=t.px(7), cursor='hand2')
+                     padx=t.px(14), pady=t.px(6), cursor='hand2')
 
 
 def set_text(widget, text, **options):
@@ -77,11 +87,14 @@ class Switch(Choice):
 
 class Section(tk.Frame):
     """A titled panel. `head` takes extra controls on the right of the title."""
-    def __init__(self, parent, title):
-        super().__init__(parent, bg=t.PANEL, padx=t.px(18), pady=t.px(16))
+    PAD = 22
+
+    def __init__(self, parent, name):
+        super().__init__(parent, bg=t.PANEL, padx=t.px(self.PAD), pady=t.px(18))
+        ornaments.Frame(self, outside=parent.cget('bg'))
         self.head = tk.Frame(self, bg=t.PANEL)
         self.head.pack(fill='x', pady=(0, t.px(10)))
-        label(self.head, title, 17, True).pack(side='left')
+        title(self.head, name, 20).pack(side='left')
 
     def row(self, title, hint=''):
         """A setting: explanation on the left; the caller packs its control on the right."""
@@ -156,11 +169,12 @@ def forget_measures():
 
 class Rows(tk.Canvas):
     """Reuses the drawn items: a countdown changes one text and one bar."""
-    ROW = 44
+    ROW, BAR = 44, 7
 
     def __init__(self, parent, factor=1.0, width=200):
         super().__init__(parent, bg=parent.cget('bg'), highlightthickness=0, bd=0, width=width, height=1)
         self.factor, self._items, self._data, self._height = factor, [], [], 1
+        self._segments = {}  # (width, height): image
         self.bind('<Configure>', self._resized)
         self._width = width
 
@@ -192,6 +206,23 @@ class Rows(tk.Canvas):
             self._height = height
             self.configure(height=height)
 
+    def create_bar(self):
+        return (self.create_rectangle(0, 0, 0, 0, width=0, fill=t.TRACK), self.create_rectangle(0, 0, 0, 0, width=0),
+                self.create_image(0, 0, anchor='nw'))
+
+    def draw_bar(self, items, left, top, fraction, color):
+        """A bar in segments; anything above zero fills at least one."""
+        width, height, step = self._width - left, self.u(self.BAR), max(4, self.u(8))
+        filled = min(width, max(1, round(width * min(1, fraction) / step)) * step) if fraction > 0 else 0
+        if fraction >= 1:
+            filled = width
+        self.set(items[1], left, top, left + filled, top + height, fill=color)
+        if self.coords(items[0]) != [left, top, left + width, top + height]:
+            if (width, height) not in self._segments:
+                self._segments = {(width, height): ornaments.segments(self, width, height, step, max(1, self.u(1.6)))}
+            self.set(items[0], left, top, left + width, top + height)
+            self.set(items[2], left, top, image=self._segments[width, height])
+
     def set(self, item, *place, **options):
         if place:
             self.coords(item, *place)
@@ -204,17 +235,16 @@ class RankRows(Rows):
 
     def create_row(self):
         return (self.create_text(0, 0, anchor='nw'), self.create_text(0, 0, anchor='ne'),
-                self.create_rectangle(0, 0, 0, 0, width=0, fill=t.TRACK), self.create_rectangle(0, 0, 0, 0, width=0))
+                *self.create_bar())
 
     def draw(self, items, y, row):
         name, value, fraction, color, bold = row
         w, font = self._width, self.f(14, bold)
         room = w - len(value) * width_of('0', font) - self.u(12)
-        self.set(items[0], 0, y, text=fit(name, font, room), font=font, fill=t.INK)
-        self.set(items[1], w, y, text=value, font=font, fill=t.INK)
-        top, bottom = y + self.u(21), y + self.u(26)
-        self.set(items[2], 0, top, w, bottom)
-        self.set(items[3], 0, top, round(w * min(1, max(0, fraction))), bottom, fill=color)
+        ink = t.ACCENT if bold else t.INK
+        self.set(items[0], 0, y, text=fit(name, font, room), font=font, fill=ink)
+        self.set(items[1], w, y, text=value, font=font, fill=ink)
+        self.draw_bar(items[2:], 0, y + self.u(21), fraction, color)
 
 
 class TimerRows(Rows):
@@ -224,7 +254,7 @@ class TimerRows(Rows):
     def create_row(self):
         return (self.create_text(0, 0, anchor='w'), self.create_text(0, 0, anchor='nw'),
                 self.create_text(0, 0, anchor='ne'), self.create_text(0, 0, anchor='nw'),
-                self.create_rectangle(0, 0, 0, 0, width=0, fill=t.TRACK), self.create_rectangle(0, 0, 0, 0, width=0))
+                *self.create_bar())
 
     def draw(self, items, y, row):
         clock, target, ability, note, fraction, low = row
@@ -235,9 +265,7 @@ class TimerRows(Rows):
         self.set(items[1], left, y, text=fit(target, title, w - left), font=title, fill=t.INK)
         self.set(items[2], w, y + self.u(19), text=note, font=small, fill=t.WARN if low else t.MUTED)
         self.set(items[3], left, y + self.u(19), text=fit(ability, small, room), font=small, fill=t.MUTED)
-        top, bottom = y + self.u(38), y + self.u(43)
-        self.set(items[4], left, top, w, bottom)
-        self.set(items[5], left, top, left + round((w - left) * (fraction or 0)), bottom, fill=color)
+        self.draw_bar(items[4:], left, y + self.u(39), fraction or 0, color)
 
 
 class TableRows(Rows):
@@ -253,9 +281,19 @@ class TableRows(Rows):
         font, small = self.f(13, heading), self.f(12 if heading else 13)
         first = next((i for i, text in enumerate(row[1:4]) if text), 2)
         room = round(w * self.ENDS[first]) - width_of(row[1 + first], small) - self.u(10)
-        self.set(items[0], 0, y, text=fit(row[0], font, room), font=font, fill=t.INK if heading else t.SOFT)
+        self.set(items[0], 0, y, text=fit(row[0], font, room), font=font, fill=t.ACCENT if heading else t.SOFT)
         for item, end, text in zip(items[1:], self.ENDS, row[1:4]):
             self.set(item, round(w * end), y, text=text, font=small, fill=t.MUTED if heading else t.INK)
+
+
+ICONS = {
+    'minus': ('#######',),
+    'plus': ('...#...', '...#...', '...#...', '#######', '...#...', '...#...', '...#...'),
+    'pause': ('##.##', '##.##', '##.##', '##.##', '##.##', '##.##', '##.##'),
+    'play': ('#....', '##...', '###..', '####.', '###..', '##...', '#....'),
+    'stop': ('######', '######', '######', '######', '######', '######'),
+    'restart': ('....#..', '..####.', '.#..#.#', '#.....#', '#.....#', '#.....#', '.#...#.', '..###..'),
+}
 
 
 class IconButton(tk.Canvas):
@@ -282,24 +320,13 @@ class IconButton(tk.Canvas):
             return
         self.icon, self.text, self._on = (icon, text, on, color), text, on
         self.delete('all')
-        ink, u = color if on else t.BUTTON_LINE, self.size / 24
-        thick = max(2, round(2 * u))
-        def box(*at):
-            self.create_rectangle(*(round(v * u) for v in at), fill=ink, width=0)
-        if icon in ('minus', 'plus'):
-            box(6, 11, 18, 13)
-            if icon == 'plus':
-                box(11, 6, 13, 18)
-        elif icon == 'pause':
-            box(7, 6, 10.5, 18)
-            box(13.5, 6, 17, 18)
-        elif icon == 'play':
-            self.create_polygon(8 * u, 5.5 * u, 18 * u, 12 * u, 8 * u, 18.5 * u, fill=ink)
-        elif icon == 'stop':
-            box(7, 7, 17, 17)
-        else:  # restart: an open circle that ends in an arrow
-            self.create_arc(6 * u, 6 * u, 18 * u, 18 * u, start=60, extent=-300, style='arc', outline=ink, width=thick)
-            self.create_polygon(12 * u, 2.5 * u, 12 * u, 10.5 * u, 17.5 * u, 6.5 * u, fill=ink)
+        ink, cell = color if on else t.BUTTON_LINE, max(1, round(self.size / 13))
+        rows = ICONS[icon]
+        left, top = (self.size - len(rows[0]) * cell) // 2, (self.size - len(rows) * cell) // 2
+        for y, row in enumerate(rows):
+            for run in re.finditer('#+', row):
+                self.create_rectangle(left + run.start() * cell, top + y * cell, left + run.end() * cell,
+                                      top + (y + 1) * cell, fill=ink, width=0)
 
 
 class ScrollArea(tk.Frame):

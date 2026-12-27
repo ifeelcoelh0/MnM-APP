@@ -85,7 +85,7 @@ def licences(env: Path, target: Path):
             place.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(text, place)
     lines += ['', 'Pillow, mss, pytesseract, packaging e certifi: licences in python\\site-packages\\*.dist-info.',
-              'Ability data: app\\abilities\\DATA_LICENCE.md.', '']
+              'Fonts: app\\fonts, SIL Open Font Licence 1.1.', 'Ability data: app\\abilities\\DATA_LICENCE.md.', '']
     (target / 'LICENCES.txt').write_text('\r\n'.join(lines), 'utf-8-sig')
 
 

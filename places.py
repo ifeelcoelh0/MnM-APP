@@ -10,6 +10,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 INSTALLED = (HERE / 'installed.txt').exists()
 ICON = HERE / 'icon.ico'
+FONTS = HERE / 'fonts'
 OLD_TESSERACT = r'C:\Program Files\Tesseract-OCR\tesseract.exe'
 
 
