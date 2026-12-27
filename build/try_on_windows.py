@@ -1,6 +1,7 @@
 """Tries the installer on a clean Windows, as a user would. Used by GitHub Actions.
 
     python build/try_on_windows.py FOLDER_WITH_INSTALLER FOLDER_WITH_NEXT_VERSION SCREENSHOTS
+    python build/try_on_windows.py FOLDER_WITH_OLDER_VERSION FOLDER_OF_THE_PUBLISHED_ONE SCREENSHOTS published
 
 It installs and removes the app for the current user: never run it on a
 computer where the app is in use.
@@ -78,6 +79,20 @@ def press(handle, *keys):
         user32.keybd_event(key, 0, 0, 0)
         user32.keybd_event(key, 0, 2, 0)
         time.sleep(0.3)
+
+
+def click(x, y):
+    user32.SetCursorPos(x, y)
+    time.sleep(0.3)
+    user32.mouse_event(2, 0, 0, 0, 0)
+    user32.mouse_event(4, 0, 0, 0, 0)
+    time.sleep(0.5)
+
+
+def corner(handle):
+    r = w.RECT()
+    user32.GetWindowRect(w.HWND(handle), ctypes.byref(r))
+    return r.left, r.top
 
 
 def titled(text):
@@ -161,6 +176,10 @@ Path(sys.argv[1]).write_text("\\n".join(found))
     shoot('4-atualizada')
     assert not (update / 'pendente.txt').exists()
     assert not [p.name for p in APP.parent.iterdir() if p.name.startswith('MnM Companion.')]
+    left, top = corner(handle)
+    click(left + 772, top + 75)  # Mostrar overlay
+    time.sleep(2)
+    shoot('5-overlay')
     close(handle)
     config = json.loads((DATA / 'config.json').read_text('utf-8'))
     with sqlite3.connect(DATA / 'current_session.sqlite3') as db:
@@ -176,7 +195,31 @@ Path(sys.argv[1]).write_text("\\n".join(found))
     print('ok   os dados ficam', flush=True)
 
 
+def published(older, latest):
+    """The real thing: an older app finds the version on GitHub and the button installs it."""
+    DATA.mkdir(parents=True)
+    (DATA / 'config.json').write_text(json.dumps({'player_name': 'Pedra', 'players': [], 'pets': {}, 'aliases': {}}))
+    subprocess.run([older / NAME, '/S'], check=True, timeout=180)
+    RUNNING.append(subprocess.Popen([EXE]))
+    handle = wait('abre a versão antiga', app_window(older))
+    time.sleep(8)
+    shoot('6-botao')
+    # The update button is just above the blue one.
+    image, (left, top) = ImageGrab.grab().convert('RGB'), corner(handle)
+    blue = [y for y in range(top + 100, image.height) if image.getpixel((left + 40, y)) == (0x8C, 0xC2, 0xEE)]
+    user32.SetForegroundWindow(handle)
+    click(left + 90, blue[0] - 25)
+    question = wait('pergunta antes de instalar', titled('Atualizar'))
+    shoot('7-pergunta')
+    press(question, 0x0D)
+    handle = wait('a versão publicada abre sozinha', app_window(latest), 120)
+    time.sleep(3)
+    shoot('8-publicada')
+    assert json.loads((DATA / 'config.json').read_text('utf-8'))['player_name'] == 'Pedra'
+    close(handle)
+
+
 if __name__ == '__main__':
     SHOTS = Path(sys.argv[3]).resolve()
     SHOTS.mkdir(parents=True, exist_ok=True)
-    main(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())
+    (published if sys.argv[4:] else main)(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())

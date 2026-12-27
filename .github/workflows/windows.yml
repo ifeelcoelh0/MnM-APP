@@ -30,6 +30,7 @@ jobs:
         include:
           - {name: installer, version: ''}
           - {name: next, version: 99.0.0}  # the same code, to try an update
+          - {name: older, version: 0.0.1}  # and to try the published one
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update -q && sudo apt-get install -y -q nsis gcc-mingw-w64-x86-64
@@ -73,3 +74,16 @@ jobs:
           test "v$(jq -r .version dist/latest.json)" = "$TAG"
           gh release create "$TAG" dist/MnM_Companion_Instalador.exe dist/latest.json --latest --title "M&M Companion ${TAG#v}" \
             --notes "Descarrega **MnM_Companion_Instalador.exe** e abre-o. Quem já tem a app instalada só precisa do botão Atualizar. As mudanças estão no CHANGELOG.md."
+
+  try-published:  # the update button of an older app, with the real download
+    needs: publish
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install pillow
+      - uses: actions/download-artifact@v4
+        with: {path: built}
+      - run: python build/try_on_windows.py built/older built/installer shots published

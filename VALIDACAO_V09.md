@@ -1,6 +1,6 @@
 # Validação da v0.9.0-beta5
 
-Só muda a instalação e a atualização. Os testes automáticos correm em Linux e em Windows a cada alteração, e o instalador é experimentado num Windows limpo do GitHub: instalar, trazer o histórico, abrir, ler uma linha com o Tesseract incluído, atualizar e desinstalar. **Não foi experimentada com o jogo.**
+Só muda a instalação e a atualização. Os testes automáticos correm em Linux e em Windows a cada alteração, e o instalador é experimentado num Windows limpo do GitHub: instalar, trazer o histórico, abrir, ler uma linha com o Tesseract incluído, atualizar e desinstalar. Depois de publicada, uma versão antiga atualiza-se pelo botão com a transferência verdadeira. **Não foi experimentada com o jogo.**
 
 ---
 

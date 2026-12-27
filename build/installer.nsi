@@ -14,7 +14,7 @@ Name "${NAME}" "M&&M Companion"
 OutFile "${OUTPUT}"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
-BrandingText "${NAME} ${VERSION}"
+BrandingText "M&&M Companion ${VERSION}"
 VIProductVersion "${VERSION4}"
 VIAddVersionKey "ProductName" "${NAME}"
 VIAddVersionKey "FileDescription" "Instalador de ${NAME}"
