@@ -64,9 +64,12 @@ def undo_prefix(env: Path):
     for file in (env / 'conda-meta').glob('*.json'):
         package = json.loads(file.read_text('utf-8'))
         for path in package['paths_data']['paths']:
-            if path.get('file_mode') == 'binary' and path.get('prefix_placeholder'):
-                (env / path['_path']).unlink()
-                shutil.copy2(Path(package['extracted_package_dir']) / path['_path'], env / path['_path'])
+            target = env / path['_path']
+            if target.suffix in ('.dll', '.pyd', '.exe') and path['sha256'] != path['sha256_in_prefix']:
+                target.unlink()
+                shutil.copy2(Path(package['extracted_package_dir']) / path['_path'], target)
+                if hashlib.sha256(target.read_bytes()).hexdigest() != path['sha256']:
+                    raise SystemExit(f'{target.name} não é o ficheiro original')
 
 
 def licences(env: Path, target: Path):
