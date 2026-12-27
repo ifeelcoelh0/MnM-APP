@@ -58,6 +58,17 @@ def copy_with_dlls(binaries: list[Path], target: Path, sources: list[Path]):
                 raise SystemExit(f'{binary.name} precisa de {name}, que não foi encontrado')
 
 
+def undo_prefix(env: Path):
+    """Installing on Linux writes the environment's path inside some programs,
+    which breaks the Windows ones (_tkinter.pyd crashes). Take the originals."""
+    for file in (env / 'conda-meta').glob('*.json'):
+        package = json.loads(file.read_text('utf-8'))
+        for path in package['paths_data']['paths']:
+            if path.get('file_mode') == 'binary' and path.get('prefix_placeholder'):
+                (env / path['_path']).unlink()
+                shutil.copy2(Path(package['extracted_package_dir']) / path['_path'], env / path['_path'])
+
+
 def licences(env: Path, target: Path):
     lines = ['Programas e bibliotecas incluídos na app instalada, com as licenças respetivas.', '']
     for file in sorted((env / 'conda-meta').glob('*.json')):
@@ -145,6 +156,7 @@ def main():
     target.mkdir(parents=True)
     env = work / 'env'
     run(chosen.micromamba, 'create', '-y', '-q', '-p', env, '--platform', 'win-64', '-f', HERE / 'windows.lock')
+    undo_prefix(env)
     stage(env, target)
     shipped = target / 'app/ui/definitions.py'
     shipped.write_text(re.sub(r"APP_VERSION = '.+'", f"APP_VERSION = '{version}'", source), 'utf-8')

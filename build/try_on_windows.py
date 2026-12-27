@@ -66,7 +66,9 @@ def shoot(name):
     image.save(SHOTS / f'{name}.png')
     small = io.BytesIO()  # also in the log, for whoever cannot download files from GitHub
     image.convert('RGB').save(small, 'JPEG', quality=60)
-    print(f'IMAGEM {name} {base64.b64encode(small.getvalue()).decode()}', flush=True)
+    text = base64.b64encode(small.getvalue()).decode()
+    for i in range(0, len(text), 4000):  # long lines are cut
+        print(f"IMAGEM {name} {text[i:i + 4000]}", flush=True)
 
 
 def press(handle, *keys):
