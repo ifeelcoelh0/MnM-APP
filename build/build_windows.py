@@ -3,7 +3,7 @@
 Needs micromamba, makensis, x86_64-w64-mingw32-gcc and pip:
     python3 build/build_windows.py --micromamba PATH [--out dist] [--version 0.9.0-beta5]
 
-Result: dist/MnM_Companion_Instalador.exe and dist/latest.json, the two files
+Result: dist/MnM_Companion_Setup.exe and dist/latest.json, the two files
 of a GitHub release. The app reads latest.json to know that there is an update.
 """
 from __future__ import annotations
@@ -19,11 +19,11 @@ import sys
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT))
-INSTALLER = 'MnM_Companion_Instalador.exe'
+INSTALLER = 'MnM_Companion_Setup.exe'
 REPOSITORY = 'https://github.com/ifeelcoelh0/MnM-APP'
 MINGW = 'x86_64-w64-mingw32-'
 NOT_SHIPPED = ('benchmark_*', 'replay_diagnostic.py', 'sample_group.txt', '*.bat', 'requirements*.txt', 'build', 'tests',
-               'dist', 'data', '.*', '__pycache__', 'docs', 'VALIDACAO*')
+               'dist', 'data', '.*', '__pycache__', 'docs', 'VALIDATION*', 'CHANGELOG*')
 # Parts of Python that the app never uses.
 STDLIB_LEFT_OUT = ('test', 'idlelib', 'ensurepip', 'lib2to3', 'turtledemo', 'site-packages', '__pycache__', 'pydoc_data', 'venv')
 SYSTEM_DLL = re.compile(r'api-ms-|ext-ms-|ucrtbase|(kernel|user|gdi|advapi|shell|ole|oleaut|ws2_|comctl|comdlg|crypt|msvcr?t?|'
@@ -55,7 +55,7 @@ def copy_with_dlls(binaries: list[Path], target: Path, sources: list[Path]):
             if name.lower() in available and not re.match('api-ms-|ucrtbase', name, re.I):
                 waiting.append(available[name.lower()])
             elif not SYSTEM_DLL.match(name) and name.lower() != 'python312.dll':
-                raise SystemExit(f'{binary.name} precisa de {name}, que não foi encontrado')
+                raise SystemExit(f'{binary.name} needs {name}, which was not found')
 
 
 def undo_prefix(env: Path):
@@ -69,11 +69,11 @@ def undo_prefix(env: Path):
                 target.unlink()
                 shutil.copy2(Path(package['extracted_package_dir']) / path['_path'], target)
                 if hashlib.sha256(target.read_bytes()).hexdigest() != path['sha256']:
-                    raise SystemExit(f'{target.name} não é o ficheiro original')
+                    raise SystemExit(f'{target.name} is not the original file')
 
 
 def licences(env: Path, target: Path):
-    lines = ['Programas e bibliotecas incluídos na app instalada, com as licenças respetivas.', '']
+    lines = ['Programs and libraries included in the installed app, with their licences.', '']
     for file in sorted((env / 'conda-meta').glob('*.json')):
         package = json.loads(file.read_text('utf-8'))
         if package['name'] in ('pip', 'setuptools', 'wheel', 'tzdata', 'ca-certificates'):
@@ -81,12 +81,12 @@ def licences(env: Path, target: Path):
         texts = Path(package['extracted_package_dir']) / 'info' / 'licenses'
         lines.append(f"{package['name']} {package['version']}: {package.get('license', '')}")
         for text in (p for p in texts.rglob('*') if p.is_file()):
-            place = target / 'licencas' / package['name'] / text.relative_to(texts)
+            place = target / 'licences' / package['name'] / text.relative_to(texts)
             place.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(text, place)
-    lines += ['', 'Pillow, mss, pytesseract, packaging e certifi: licenças em python\\site-packages\\*.dist-info.',
-              'Dados de habilidades: app\\catalogo\\LICENCA_DADOS.md.', '']
-    (target / 'LICENCAS.txt').write_text('\r\n'.join(lines), 'utf-8-sig')
+    lines += ['', 'Pillow, mss, pytesseract, packaging e certifi: licences in python\\site-packages\\*.dist-info.',
+              'Ability data: app\\abilities\\DATA_LICENCE.md.', '']
+    (target / 'LICENCES.txt').write_text('\r\n'.join(lines), 'utf-8-sig')
 
 
 def stage(env: Path, target: Path):
@@ -114,25 +114,25 @@ def stage(env: Path, target: Path):
 
     app = target / 'app'
     shutil.copytree(ROOT, app, ignore=shutil.ignore_patterns(*NOT_SHIPPED))
-    (app / 'instalada.txt').write_text('Esta pasta é substituída em cada atualização. Os dados estão em %LOCALAPPDATA%\\MnM Companion.\n', 'utf-8')
+    (app / 'installed.txt').write_text('This folder is replaced by each update. Your data is in %LOCALAPPDATA%\\MnM Companion.\n', 'utf-8')
     licences(env, target)
 
 
 def launcher(work: Path, target: Path, version: str, version4: str):
     (work / 'launcher.rc').write_text(f'''#pragma code_page(65001)
-1 ICON "{ROOT / 'icone.ico'}"
+1 ICON "{ROOT / 'icon.ico'}"
 1 24 "{HERE / 'launcher.manifest'}"
 1 VERSIONINFO
 FILEVERSION {version4.replace('.', ',')}
 PRODUCTVERSION {version4.replace('.', ',')}
 BEGIN
- BLOCK "StringFileInfo" BEGIN BLOCK "081604B0" BEGIN
+ BLOCK "StringFileInfo" BEGIN BLOCK "040904B0" BEGIN
   VALUE "FileDescription", "M&M Companion"
   VALUE "ProductName", "M&M Companion"
   VALUE "FileVersion", "{version}"
   VALUE "ProductVersion", "{version}"
  END END
- BLOCK "VarFileInfo" BEGIN VALUE "Translation", 0x816, 1200 END
+ BLOCK "VarFileInfo" BEGIN VALUE "Translation", 0x409, 1200 END
 END
 ''', 'utf-8')
     run(MINGW + 'windres', work / 'launcher.rc', '-O', 'coff', '-o', work / 'launcher.res')
@@ -174,7 +174,7 @@ def main():
     (chosen.out / 'latest.json').write_text(json.dumps({
         'version': version, 'url': f'{REPOSITORY}/releases/download/v{version}/{INSTALLER}', 'size': len(content),
         'sha256': hashlib.sha256(content).hexdigest(), 'notes': chosen.notes}, indent=1, ensure_ascii=False), 'utf-8')
-    print(f'{installer}: {len(content) / 1e6:.1f} MB, {size_kb / 1024:.0f} MB instalados')
+    print(f'{installer}: {len(content) / 1e6:.1f} MB, {size_kb / 1024:.0f} MB installed')
 
 
 if __name__ == '__main__':

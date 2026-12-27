@@ -4,7 +4,7 @@ PERSONAL shows everything about the user; PARTY shows the damage of the others.
 COMBINED is a single window with everything, as in the versions before 0.9.
 """
 COMBINED, PERSONAL, PARTY = '', 'personal', 'party'
-TITLES = {COMBINED: 'Janela de combate', PERSONAL: 'Janela pessoal', PARTY: 'Janela da party'}
+TITLES = {COMBINED: 'Combat window', PERSONAL: 'Personal window', PARTY: 'Party window'}
 
 
 def valid_region(region) -> bool:

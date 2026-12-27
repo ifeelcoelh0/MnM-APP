@@ -1,4 +1,4 @@
-"""Testes do motor OCR sem obrigar o teste a invocar Tesseract ou abrir o Windows."""
+"""The reading engine, without calling Tesseract or opening windows."""
 import tempfile
 import unittest
 from pathlib import Path

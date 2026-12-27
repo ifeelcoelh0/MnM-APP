@@ -25,16 +25,16 @@ class Updater:
         self.release: updates.Release | None = None
         self.installer = None  # set only when the app must close and hand over
         self.busy = False
-        self.text = ('Ainda sem versão nova.' if self.usable else
-                     'O sítio das atualizações ainda não está definido.' if places.INSTALLED else
-                     'Só na versão instalada. Esta corre a partir de uma pasta.')
+        self.text = ('No new version yet.' if self.usable else
+                     'The place to look for updates is not set yet.' if places.INSTALLED else
+                     'Only in the installed app. This one runs from a folder.')
         self.answers: queue.Queue = queue.Queue()
         if self.folder:
             outcome = updates.result(self.folder, APP_VERSION)
             if outcome == 'done':
-                app.status.set(f'Atualizado para a versão {APP_VERSION}.')
+                app.status.set(f'Updated to version {APP_VERSION}.')
             elif outcome:
-                app.status.set('A atualização não ficou concluída. Continuas na versão anterior, com os dados intactos.')
+                app.status.set('The update was not completed. You are still on the previous version, with your data intact.')
         if self.usable and app.prefs['check_updates']:
             self.look(quiet=True)
 
@@ -46,13 +46,13 @@ class Updater:
             except updates.UpdateError as exc:
                 self.answers.put((*kind, None, str(exc)))
             except Exception:
-                log.exception('Atualização')
-                self.answers.put((*kind, None, 'A atualização falhou. Nada foi instalado.'))
+                log.exception('Update')
+                self.answers.put((*kind, None, 'The update failed. Nothing was installed.'))
         threading.Thread(target=job, daemon=True).start()
 
     def look(self, quiet=False):
         if self.usable and not self.busy:
-            self.text = 'A procurar...'
+            self.text = 'Looking...'
             self._run(lambda: updates.check(APP_VERSION, self.url), 'checked', quiet)
 
     def press(self):
@@ -64,11 +64,11 @@ class Updater:
             return
         release = self.release
         notes = f'\n\n{release.notes}' if release.notes else ''
-        reading = '\n\nA leitura em curso pára.' if self.app.capturing else ''
-        if not messagebox.askyesno('Atualizar', f'Instalar a versão {release.version}? A app fecha, atualiza e volta a abrir. '
-                                   f'O histórico e as definições ficam.{reading}{notes}'):
+        reading = '\n\nThe current reading stops.' if self.app.capturing else ''
+        if not messagebox.askyesno('Update', f'Install version {release.version}? The app closes, updates and opens again. '
+                                   f'Your history and settings stay.{reading}{notes}'):
             return
-        self.text = 'A descarregar...'
+        self.text = 'Downloading...'
         self._run(lambda: updates.download(release, self.folder, lambda part: self.answers.put(('progress', part))),
                   'downloaded')
 
@@ -79,7 +79,7 @@ class Updater:
             except queue.Empty:
                 return
             if kind == 'progress':
-                self.text = f'A descarregar... {rest[0]:.0%}'
+                self.text = f'Downloading... {rest[0]:.0%}'
             else:
                 self.busy = False
                 getattr(self, '_' + kind)(*rest)
@@ -92,9 +92,9 @@ class Updater:
         if error:
             self.text = error
         elif release:
-            self.text = f'Versão {release.version} disponível.'
+            self.text = f'Version {release.version} is available.'
         else:
-            self.text = 'Tens a versão mais recente.'
+            self.text = 'You have the latest version.'
         if not quiet:
             self.app.status.set(self.text)
 
@@ -103,7 +103,7 @@ class Updater:
             self.text = error
             self.app.status.set(error)
             return
-        self.text = f'Versão {self.release.version} pronta a instalar.'
+        self.text = f'Version {self.release.version} is ready to install.'
         self.installer = installer
         self.app.close()
         if not self.app._closing:  # something could not be saved, and the user stayed
@@ -117,7 +117,7 @@ class Updater:
 
     @property
     def action(self) -> str:
-        return 'Atualizar' if self.release else 'Procurar'
+        return 'Update' if self.release else 'Look'
 
 
 def ask_for_old_data(root: tk.Tk, search, inspect, bring) -> bool:
@@ -127,12 +127,12 @@ def ask_for_old_data(root: tk.Tk, search, inspect, bring) -> bool:
     root.title(APP_NAME)
     body = tk.Frame(root, bg=t.BG, padx=t.px(28), pady=t.px(24))
     body.pack(fill='both', expand=True)
-    label(body, 'Trazer o histórico da versão anterior?', 20, True).pack(anchor='w')
-    note = label(body, 'As sessões, o grupo e as definições são copiados para a app instalada. '
-                       'A pasta antiga não é alterada.', 14, color=t.SOFT)
+    label(body, 'Bring the history of the previous version?', 20, True).pack(anchor='w')
+    note = label(body, 'The sessions, the party and the settings are copied to the installed app. '
+                       'The old folder is not changed.', 14, color=t.SOFT)
     note.configure(wraplength=t.px(560), justify='left')
     note.pack(anchor='w', pady=(t.px(6), t.px(16)))
-    message = label(body, 'A procurar nas tuas pastas...', 14, color=t.MUTED)
+    message = label(body, 'Looking in your folders...', 14, color=t.MUTED)
     message.configure(wraplength=t.px(560), justify='left')
     message.pack(anchor='w')
     choices = tk.Frame(body, bg=t.BG)
@@ -141,7 +141,7 @@ def ask_for_old_data(root: tk.Tk, search, inspect, bring) -> bool:
     finished = tk.StringVar(root, '')
 
     def take(found):
-        set_text(message, 'A copiar...')
+        set_text(message, 'Copying...')
         root.update_idletasks()
         try:
             bring(found.folder)
@@ -152,14 +152,14 @@ def ask_for_old_data(root: tk.Tk, search, inspect, bring) -> bool:
         finished.set('ok')
 
     def browse():
-        folder = filedialog.askdirectory(title='Pasta da versão antiga')
+        folder = filedialog.askdirectory(title='Folder of the old version')
         if not folder:
             return
         found = inspect(folder)
         if found:
             take(found)
         else:
-            set_text(message, 'Essa pasta não tem dados da app. Escolhe a pasta onde está o start_windows.bat.', fg=t.WARN)
+            set_text(message, 'That folder has no data of the app. Choose the folder that has start_windows.bat.', fg=t.WARN)
 
     def fresh():
         done.set(True)
@@ -167,8 +167,8 @@ def ask_for_old_data(root: tk.Tk, search, inspect, bring) -> bool:
 
     row = tk.Frame(body, bg=t.BG)
     row.pack(fill='x', pady=(t.px(12), 0))
-    button(row, 'Escolher outra pasta...', browse).pack(side='left')
-    button(row, 'Começar do zero', fresh).pack(side='left', padx=t.px(8))
+    button(row, 'Choose another folder...', browse).pack(side='left')
+    button(row, 'Start from scratch', fresh).pack(side='left', padx=t.px(8))
     root.protocol('WM_DELETE_WINDOW', lambda: finished.set('closed'))
 
     answers: queue.Queue = queue.Queue()
@@ -181,9 +181,9 @@ def ask_for_old_data(root: tk.Tk, search, inspect, bring) -> bool:
             show.job = root.after(100, show)
             return
         show.job = None
-        set_text(message, 'Encontrei estes dados:' if found else 'Não encontrei dados nas pastas habituais.')
+        set_text(message, 'This data was found:' if found else 'No data was found in the usual folders.')
         for i, old in enumerate(found[:5]):
-            button(choices, 'Trazer  ' + old.text, lambda o=old: take(o), primary=i == 0).pack(fill='x', pady=t.px(3))
+            button(choices, 'Bring  ' + old.text, lambda o=old: take(o), primary=i == 0).pack(fill='x', pady=t.px(3))
     show.job = None
     show()
     root.wait_variable(finished)
@@ -197,5 +197,5 @@ def _quietly(search):
     try:
         return search()
     except OSError:
-        log.exception('Procurar dados antigos')
+        log.exception('Looking for old data')
         return []

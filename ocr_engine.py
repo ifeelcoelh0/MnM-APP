@@ -41,7 +41,7 @@ class Engine:
             except Exception as exc:
                 self.failures += 1
                 self.close()
-                log.warning('Tesseract carregado indisponível (%s); a usar o programa.', exc)
+                log.warning('Loaded Tesseract unavailable (%s); using the program.', exc)
         import pytesseract
         if self.executable:
             pytesseract.pytesseract.tesseract_cmd = self.executable
@@ -60,13 +60,13 @@ class Engine:
             process.stdin.flush()
             head = process.stdout.read(4)
             if len(head) < 4:
-                raise RuntimeError('sem resposta')
+                raise RuntimeError('no answer')
             size = struct.unpack('<I', head)[0]
             found = process.stdout.read(size)
         finally:
             watchdog.cancel()
         if len(found) < size:
-            raise RuntimeError('resposta incompleta')
+            raise RuntimeError('incomplete answer')
         return found.decode('utf-8', 'replace')
 
     def close(self):

@@ -23,7 +23,7 @@ def find_library(executable: str) -> tuple[str, bytes | None]:
     folder = Path(executable).parent
     names = sorted([*folder.glob('libtesseract*.dll'), *folder.glob('tesseract*.dll')])
     if not names:
-        raise FileNotFoundError('biblioteca do Tesseract')
+        raise FileNotFoundError('Tesseract library')
     os.add_dll_directory(str(folder))
     os.environ['PATH'] = f'{folder};' + os.environ.get('PATH', '')
     data = next((d for d in (folder / 'tessdata', folder.parent / 'share/tessdata') if (d / 'eng.traineddata').exists()), None)
@@ -42,7 +42,7 @@ def load(executable: str):
     lib.TessDeleteText.argtypes = [handle]
     api = lib.TessBaseAPICreate()
     if lib.TessBaseAPIInit3(api, data, b'eng'):
-        raise RuntimeError('dados do Tesseract')
+        raise RuntimeError('Tesseract data')
     lib.TessBaseAPISetPageSegMode(api, 6)
 
     def read(width: int, height: int, pixels: bytes) -> bytes:

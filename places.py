@@ -1,6 +1,6 @@
 """Where things are: beside the code in the zip, or in the user's profile once installed.
 
-The installer puts `instalada.txt` next to the code. An installed copy is
+The installer puts `installed.txt` next to the code. An installed copy is
 replaced whole by each update, so nothing of the user can be kept inside it.
 """
 from __future__ import annotations
@@ -8,8 +8,8 @@ import os
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-INSTALLED = (HERE / 'instalada.txt').exists()
-ICON = HERE / 'icone.ico'
+INSTALLED = (HERE / 'installed.txt').exists()
+ICON = HERE / 'icon.ico'
 OLD_TESSERACT = r'C:\Program Files\Tesseract-OCR\tesseract.exe'
 
 

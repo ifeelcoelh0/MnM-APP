@@ -31,17 +31,17 @@ def parse_amount(text: str) -> tuple[int | None, str]:
     """
     token = (text or '').strip()
     if not any(c in '0123456789' for c in token):
-        return None, 'sem algarismos'
+        return None, 'no digits'
     if ',' in token:
         if not _GROUPED_AMOUNT.fullmatch(token):
-            return None, 'separador inválido'
+            return None, 'invalid separator'
     elif not _PLAIN_AMOUNT.fullmatch(token):
-        return None, 'formato inválido'
+        return None, 'invalid format'
     elif len(token) > 1 and token[0] == '0':
-        return None, 'zero à esquerda'
+        return None, 'leading zero'
     digits = token.replace(',', '')
     if len(digits) > len(str(MAX_AMOUNT)) or int(digits) > MAX_AMOUNT:
-        return None, 'acima do limite'
+        return None, 'above the limit'
     return int(digits), ''
 
 
@@ -109,12 +109,16 @@ class Moment:
     alternatives: tuple[str, ...] = ()
 
 
+PLACEHOLDER, OLD_PLACEHOLDER = 'You', 'Tu'  # until the user writes a name; the old one stays in saved sessions
+OLD_UNKNOWN = 'Desconhecido'
+
+
 class PartyConfig:
-    def __init__(self, player_name: str = 'Tu', players: list[str] | None = None,
+    def __init__(self, player_name: str = PLACEHOLDER, players: list[str] | None = None,
                  pets: dict[str, str] | None = None, aliases: dict[str, str] | None = None,
                  classes: dict[str, str] | None = None):
         self.classes = classes if classes is not None else {}  # character -> class
-        self.player_name = player_name.strip() or 'Tu'
+        self.player_name = player_name.strip() or PLACEHOLDER
         self.players = players if players is not None else ['Skelo', 'Vanna']
         self.pets = pets if pets is not None else {'Ropoptil': 'Skelo'}
         self.aliases = aliases if aliases is not None else {
@@ -168,20 +172,20 @@ class PartyConfig:
     @classmethod
     def neutral(cls):
         """First run or nothing recoverable: nobody else's names, ever."""
-        return cls('Tu', players=[], pets={}, aliases={})
+        return cls(PLACEHOLDER, players=[], pets={}, aliases={})
 
     @classmethod
     def from_dict(cls, data):
         """Strict: a wrong structure raises ValueError instead of guessing."""
         if not isinstance(data, dict):
-            raise ValueError('estrutura inválida')
-        name = data.get('player_name', 'Tu')
+            raise ValueError('invalid structure')
+        name = data.get('player_name', PLACEHOLDER)
         players = data.get('players', [])
         maps = [data.get('pets', {}), data.get('aliases', {}), data.get('classes', {})]
         if (not isinstance(name, str) or not isinstance(players, list) or
                 not all(isinstance(p, str) for p in players) or
                 not all(isinstance(m, dict) and all(isinstance(v, str) for v in m.values()) for m in maps)):
-            raise ValueError('estrutura inválida')
+            raise ValueError('invalid structure')
         return cls(name, players, *maps)
 
     @classmethod
@@ -357,13 +361,13 @@ def interpret_line(line: str, config: PartyConfig, timestamp: float | None = Non
                     ability = normalize_ability(ability or 'Heal')
                     correction = list(grammar_fixes)
                     if actor_raw.casefold() != source.casefold() and actor_raw.casefold() != 'you':
-                        correction.append('identidade do autor')
+                        correction.append('identity of the author')
                     if abilities:
                         resolved, reason = abilities.normalize(source, ability)
-                        if reason == 'corrigida pelo catálogo':
-                            correction.append('habilidade pelo catálogo')
+                        if reason == 'corrected by the catalogue':
+                            correction.append('ability from the catalogue')
                         ability = resolved
-                        if reason == 'nova habilidade':
+                        if reason == 'new ability':
                             abilities.observe(source, ability)
                     confidence = 'corrected' if correction else 'confirmed'
                     events.append(Event(now, source, 'healing', amount, ability, target,
@@ -396,17 +400,17 @@ def interpret_line(line: str, config: PartyConfig, timestamp: float | None = Non
             ability = normalize_ability(ability)
             correction = list(grammar_fixes)
             if actor_raw.casefold() not in (actor.casefold(), 'you'):
-                correction.append('identidade do autor')
+                correction.append('identity of the author')
             if abilities:
                 resolved, reason = abilities.normalize(actor, ability)
-                if reason == 'corrigida pelo catálogo':
-                    correction.append('habilidade pelo catálogo')
+                if reason == 'corrected by the catalogue':
+                    correction.append('ability from the catalogue')
                 ability = resolved
-                if reason == 'nova habilidade':
+                if reason == 'new ability':
                     abilities.observe(actor, ability)
-                if reason == 'rank/nome incerto':
-                    correction.append('habilidade por confirmar')
-            confidence = ('uncertain_ability' if 'habilidade por confirmar' in correction else
+                if reason == 'uncertain rank or name':
+                    correction.append('unconfirmed ability')
+            confidence = ('uncertain_ability' if 'unconfirmed ability' in correction else
                           'corrected' if correction else 'confirmed')
             events.append(Event(now, actor, 'damage', amount, ability, target, school,
                  line.strip(), False, actor_raw, target, confidence, s, '; '.join(correction)))
@@ -417,7 +421,7 @@ def interpret_line(line: str, config: PartyConfig, timestamp: float | None = Non
             monster, ability, victim, victim_raw = incoming
             correction = list(grammar_fixes)
             if victim_raw.casefold() not in (victim.casefold(), 'you'):
-                correction.append('identidade do alvo')
+                correction.append('identity of the target')
             events.append(Event(now, monster, 'incoming', amount, normalize_ability(ability),
                  victim, school, line.strip(), False, monster, victim_raw,
                  'corrected' if correction else 'confirmed', s, '; '.join(correction)))
@@ -494,7 +498,7 @@ class PartyStats:
     def _prepare_schema(self):
         version = self.db.execute('PRAGMA user_version').fetchone()[0]
         if version > SCHEMA_VERSION:
-            raise NewerDatabase('A base de dados foi criada por uma versão mais recente da aplicação.')
+            raise NewerDatabase('The database was created by a newer version of the app.')
         self.db.execute("""CREATE TABLE IF NOT EXISTS events (
             id INTEGER PRIMARY KEY, timestamp REAL, source TEXT, kind TEXT,
             amount INTEGER, ability TEXT, target TEXT, school TEXT, raw TEXT,
@@ -509,10 +513,10 @@ class PartyStats:
                            'attribution': 'TEXT', 'window': "TEXT DEFAULT ''"}
         if 'owner' not in cols and self.db.execute('SELECT 1 FROM events LIMIT 1').fetchone():
             # Kept beside the database: the state exactly as 0.8.3 left it.
-            self.archive(self.db_file.with_name(self.db_file.stem + '.antes-0.8.4.sqlite3'))
+            self.archive(self.db_file.with_name(self.db_file.stem + '.before-0.8.4.sqlite3'))
         elif 0 < version < SCHEMA_VERSION and self.db.execute('SELECT 1 FROM events LIMIT 1').fetchone():
             # Older versions refuse a migrated database: this copy lets them open it.
-            self.archive(self.db_file.with_name(self.db_file.stem + '.antes-0.9.sqlite3'))
+            self.archive(self.db_file.with_name(self.db_file.stem + '.before-0.9.sqlite3'))
         self.db.execute('BEGIN')
         for field, definition in column_defaults.items():
             if field not in cols:
@@ -597,6 +601,8 @@ class PartyStats:
         return self._attributed(e)
 
     def _member_spelling(self, owner):
+        if owner == OLD_UNKNOWN:
+            return 'Unknown'
         return next((m for m in self.config.members if m.casefold() == owner.casefold()), owner)
 
     def _attributed(self, e):
@@ -610,7 +616,7 @@ class PartyStats:
         incoming = e.kind == 'incoming'
         raw = (e.target_raw if incoming else e.source_raw) or self._legacy_identity(e)
         then = e.target if incoming else e.source
-        name = self.config.resolve(raw) or self.config.resolve(then) or then or 'Desconhecido'
+        name = self.config.resolve(raw) or self.config.resolve(then) or then or 'Unknown'
         if name in self.config.pets:
             owner = self.config.pets[name]
             return self.config.resolve(owner) or owner, None if incoming else name
@@ -769,7 +775,7 @@ class PartyStats:
             e = None if place is None else self._memory[place]
         if e is None or e.amount == amount:
             return None
-        note = '; '.join(x for x in (e.corrections, f'valor corrigido por releitura: {e.amount} para {amount}') if x)
+        note = '; '.join(x for x in (e.corrections, f'amount corrected by rereading: {e.amount} to {amount}') if x)
         if self.db:
             with self.db:
                 self.db.execute("UPDATE events SET amount=?, raw=?, confidence='corrected', corrections=? WHERE id=?",
@@ -929,12 +935,12 @@ def score(report: dict, player: str, mode: str = 'DPS 60s') -> float:
         return report['recent'][player]['damage'] / report.get('window', 60)
     if mode == 'HPS 60s':
         return report['recent'][player]['healing'] / report.get('window', 60)
-    if mode == 'DPS sessão':
+    if mode == 'Session DPS':
         return report['totals'][player]['damage'] / report['duration']
-    if mode == 'HPS sessão':
+    if mode == 'Session HPS':
         return report['totals'][player]['healing'] / report['duration']
-    if mode == 'Dano total':
+    if mode == 'Total damage':
         return report['totals'][player]['damage']
-    if mode == 'Cura total':
+    if mode == 'Total healing':
         return report['totals'][player]['healing']
     return report['totals'][player]['incoming']

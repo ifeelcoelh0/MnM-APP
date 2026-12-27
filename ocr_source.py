@@ -1,8 +1,7 @@
-"""OCR de texto do combat log, sem acesso ao processo do jogo.
+"""Reads the text of the combat log, without access to the game's process.
 
-Uma única interface para vídeo e captura ao vivo: a diferença é que a fonte ao
-vivo pode saltar imagens sem alterações visíveis. Os números de dano NUNCA são
-adivinhados com correções fuzzy.
+One interface for video and live capture; the live one may skip images without
+visible changes. Damage numbers are NEVER guessed with fuzzy corrections.
 """
 from __future__ import annotations
 
@@ -20,8 +19,8 @@ os.environ['OMP_THREAD_LIMIT'] = '1'
 
 # 2x is noticeably faster than the legacy 3x; the fallback Quality reproduces
 # the old image scale when small text requires it.
-PROFILES = ('Equilibrado (2x)', 'Rápido (1.5x)', 'Qualidade (3x)')
-AUTO_PROFILE = 'Automático'
+PROFILES = ('Balanced (2x)', 'Fast (1.5x)', 'Quality (3x)')
+AUTO_PROFILE = 'Automatic'
 SCALES = {2.0: (2.0, 3.0, 2.5), 1.5: (1.5, 2.0)}  # large regions get cheaper ones
 OCR_TIMEOUT_S = 8  # a hung Tesseract must never block pausing or closing
 

@@ -1,0 +1,3 @@
+class;ability;category;level;duration_s;breaks_on_damage;start_message;end_message
+Enchanter;Name of the Mez;Mez;10;30;yes;{target} message when it begins.;{target} message when it ends.
+Enchanter;Name of the Debuff;Debuff;4;60;;;

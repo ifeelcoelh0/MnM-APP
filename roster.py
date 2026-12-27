@@ -14,7 +14,7 @@ class PlayerRoster:
     def _parse(data):
         names = data.get('players', [])
         if not isinstance(names, list):
-            raise ValueError('estrutura inválida')
+            raise ValueError('invalid structure')
         return [n for n in names if isinstance(n, str)]
 
     def add(self, name: str, persist=True) -> bool:

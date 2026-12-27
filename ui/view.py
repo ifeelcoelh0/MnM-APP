@@ -10,7 +10,7 @@ from .definitions import fmt_clock, fmt_number, mode_label
 CONTROL, HEALER, CASTER, MELEE = 'control', 'healer', 'caster', 'melee'
 ROLES = {'Enchanter': CONTROL, 'Bard': CONTROL, 'Cleric': HEALER, 'Druid': HEALER, 'Shaman': HEALER,
          'Wizard': CASTER, 'Elementalist': CASTER, 'Necromancer': CASTER}
-# Blocks of Combate, row by row. DPS, healing and damage taken are always on top.
+# Blocks of Combat, row by row. DPS, healing and damage taken are always on top.
 LAYOUTS = {
     CONTROL: (('mez',), ('debuffs',), ('resists', 'buffs'), ('damage',)),
     HEALER: (('heal',), ('buffs', 'debuffs'), ('resists', 'taken')),
@@ -26,7 +26,9 @@ def role_of(class_name: str) -> str:
 @dataclass
 class View:
     stats: list = field(default_factory=list)        # (value, label), the most relevant first
-    short_stats: list = field(default_factory=list)  # the same, for the overlay
+    dps: str = ''                                    # the user's, always
+    fight: str = ''                                  # length of the current or last fight
+    next_timer: tuple | None = None                  # (clock, ability, target, low), the first to end
     timers: list = field(default_factory=list)       # every timer, mezzes first
     by_group: dict = field(default_factory=dict)
     ranking: list = field(default_factory=list)
@@ -49,9 +51,9 @@ def timer_clock(timer, now: float) -> str:
 def timer_row(timer, now: float, low: bool) -> tuple:
     left = timer.remaining(now)
     if left is None:
-        note, fraction = 'sem duração', None
+        note, fraction = 'no duration', None
     else:
-        note = 'acabou' if not left else 'a acabar' if low else 'estimado' if timer.estimated else ''
+        note = 'ended' if not left else 'ending' if low else 'estimated' if timer.estimated else ''
         fraction = round(left / timer.duration, 2)  # finer steps only cost redraws
     return timer_clock(timer, now), timer.target, timer.ability, note, fraction, low
 
@@ -65,10 +67,13 @@ def show_timers(view: View, app, now: float) -> bool:
     groups = {'mez': [], 'debuff': [], 'buff': []}
     for timer in active:
         groups[timer.group].append(timer_row(timer, now, app.alerts.is_low(timer, now)))
-    before = view.by_group, view.alert
+    before = view.by_group, view.alert, view.next_timer
     view.by_group, view.alert = groups, app.alerts.current(now)
     view.timers = groups['mez'] + groups['debuff'] + groups['buff']
-    return before != (view.by_group, view.alert)
+    running = [x for x in active if x.remaining(now)]
+    first = min(running, key=lambda x: x.remaining(now), default=None)
+    view.next_timer = first and (timer_clock(first, now), first.ability, first.target, app.alerts.is_low(first, now))
+    return before != (view.by_group, view.alert, view.next_timer)
 
 
 def rank_rows(report, app) -> list[tuple]:
@@ -78,7 +83,7 @@ def rank_rows(report, app) -> list[tuple]:
     shown = []
     for who, value, active in rows:
         me = who == app.config.player_name
-        shown.append((who if active else f'{who} (saiu)', fmt_number(float(value) if 'PS' in mode else value),
+        shown.append((who if active else f'{who} (left)', fmt_number(float(value) if 'PS' in mode else value),
                       round(value / top, 3), t.ACCENT if me else t.OTHER_BAR if active else t.FORMER_BAR, me))
     return shown
 
@@ -86,15 +91,15 @@ def rank_rows(report, app) -> list[tuple]:
 def build(app, report) -> View:
     now, me, view = report['now'], app.config.player_name, View()
     recent = report['recent'].get(me, {}).get('incoming', 0) / report['window']
-    numbers = [(score(report, me, 'DPS 60s'), 'O teu DPS', 'DPS'),
-               (score(report, me, 'HPS 60s'), 'A tua cura por segundo', 'Cura/s'),
-               (recent, 'Dano recebido por segundo', 'Recebido/s')]
+    numbers = [(score(report, me, 'DPS 60s'), 'Your DPS'), (score(report, me, 'HPS 60s'), 'Your healing per second'),
+               (recent, 'Damage taken per second')]
+    view.dps = fmt_number(float(numbers[0][0]))
     if role_of(app.config.class_of(me)) == HEALER:
         numbers[0], numbers[1] = numbers[1], numbers[0]
-    view.stats = [(fmt_number(float(v)), long) for v, long, _ in numbers]
+    view.stats = [(fmt_number(float(v)), text) for v, text in numbers]
     fighting = app.personal.fighting(now) and app.capturing
-    view.stats.append((fmt_clock(app.personal.fight_seconds(now)), 'Combate atual' if fighting else 'Último combate'))
-    view.short_stats = [(fmt_number(float(v)), short) for v, _, short in numbers]
+    view.fight = fmt_clock(app.personal.fight_seconds(now))
+    view.stats.append((view.fight, 'Current fight' if fighting else 'Last fight'))
     view.ranking = rank_rows(report, app)
     mode = app.mode.get()
     total = sum(value for _, value, _ in ranking(report, app.config.members, mode))
@@ -104,3 +109,18 @@ def build(app, report) -> View:
     view.problem = '' if fine else text
     show_timers(view, app, now)
     return view
+
+
+def details(app) -> dict[str, list]:
+    """The user's session for the expanded overlay: {title and columns: rows}. Empty tables are left out."""
+    mine, tables = app.personal, {}
+    tables['Your damage', 'Hits', 'Misses', 'Damage'] = [
+        (name, fmt_number(hits), fmt_number(missed), fmt_number(amount))
+        for name, hits, missed, _, amount in mine.damage_rows()[:8]]
+    tables['Resists', '', 'Resisted', '%'] = [
+        (r['ability'], '', str(r['resisted'] + r['immune']) if r['attempts'] is None else
+         f"{r['resisted'] + r['immune']} of {r['attempts']}", '?' if r['percent'] is None else f"{r['percent']:.0f}%")
+        for r in app.resists()[:5]]
+    tables['Your healing', '', 'Heals', 'Healed'] = [
+        (name, '', fmt_number(count), fmt_number(amount)) for name, count, amount in mine.ordered(mine.heal_ability)[:5]]
+    return {columns: rows for columns, rows in tables.items() if rows}

@@ -26,9 +26,9 @@ class OldData:
 
     @property
     def text(self) -> str:
-        when = datetime.fromtimestamp(self.last_used).strftime('%d/%m/%Y %H:%M')
-        count = '1 sessão guardada' if self.sessions == 1 else f'{self.sessions} sessões guardadas'
-        return f'{self.folder.parent.name}: usada em {when}, {count}'
+        when = datetime.fromtimestamp(self.last_used).strftime('%d %b %Y %H:%M')
+        count = '1 saved session' if self.sessions == 1 else f'{self.sessions} saved sessions'
+        return f'{self.folder.parent.name}: used on {when}, {count}'
 
 
 def has_data(folder: Path) -> bool:
@@ -52,6 +52,7 @@ def inspect(folder: Path) -> OldData | None:
 def usual_places() -> list[Path]:
     home = Path.home()
     roots = [home, *(Path(os.environ[v]) for v in ('OneDrive', 'OneDriveConsumer') if os.environ.get(v))]
+    # Also as a Portuguese Windows calls them.
     names = ('Downloads', 'Transferências', 'Desktop', 'Ambiente de Trabalho', 'Documents', 'Documentos')
     found = [root / name for root in roots for name in names]
     return list(dict.fromkeys(p for p in found if p.is_dir()))
@@ -85,11 +86,11 @@ def bring(source: Path, target: Path):
     """Raises OSError, with nothing changed, if the copy cannot be completed."""
     source, target = Path(source), Path(target)
     if has_data(target):
-        raise OSError('Já existem dados nesta instalação.')
+        raise OSError('This installation already has data.')
     lock = InstanceLock(source / 'app.lock') if (source / 'app.lock').exists() else None
     if lock and not lock.acquire():
-        raise OSError('A versão antiga ainda está aberta. Fecha-a e tenta de novo.')
-    partial = target.with_name(target.name + '.a-copiar')
+        raise OSError('The old version is still open. Close it and try again.')
+    partial = target.with_name(target.name + '.copying')
     try:
         if partial.exists():
             shutil.rmtree(partial)
@@ -97,11 +98,11 @@ def bring(source: Path, target: Path):
         try:
             shutil.copytree(source, partial, ignore=lambda _folder, names: SKIP_COPY & set(names))
         except shutil.Error as exc:
-            raise OSError(f'Alguns ficheiros não foram copiados: {exc.args[0][0][0]}') from exc
+            raise OSError(f'Some files were not copied: {exc.args[0][0][0]}') from exc
         if _files(partial) != _files(source):
-            raise OSError('A cópia ficou diferente do original.')
+            raise OSError('The copy is different from the original.')
         if target.exists():
-            target.rename(target.with_name(f'{target.name}.vazia-{datetime.now():%Y%m%d_%H%M%S}'))
+            target.rename(target.with_name(f'{target.name}.empty-{datetime.now():%Y%m%d_%H%M%S}'))
         partial.rename(target)
     finally:
         if lock:

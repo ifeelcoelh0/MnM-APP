@@ -1,82 +1,36 @@
-"""Three independent panels over the game. No reading or storage lives here.
+"""The overlay: a small bar that takes clicks and, attached to it, a body that lets them through.
 
-Locked: clicks go through to the game. Unlocked: panels can be dragged and
-show whether they cover a window that is being read.
+The bar moves the overlay, changes its size and controls the session. Minimized,
+only the bar is on screen. No reading or storage lives here.
 """
 from __future__ import annotations
-import os
+import time
 import tkinter as tk
 
 import native
-from preferences import PANELS
+from preferences import CHOICES
 from windows import TITLES, covered
 from . import theme as t
 from .definitions import MODES, mode_label
-from .widgets import RankRows, TimerRows, button, label, set_text
+from .view import details
+from .widgets import IconButton, RankRows, TableRows, TimerRows, fit, set_text, wrap_to_width
 
-NAMES = {'timers': 'Timers', 'me': 'Os meus números', 'party': 'Party DPS'}
-WIDTHS = {'timers': 310, 'me': 310, 'party': 270}
-SIZES = {'Pequeno': 0.85, 'Médio': 1.0, 'Grande': 1.25}
-MAX_TIMERS = 6
-
-
-def on_screen(root, x, y, margin=60):
-    """Bring a saved position back when its monitor is no longer connected."""
-    left, top, width, height = 0, 0, root.winfo_screenwidth(), root.winfo_screenheight()
-    if os.name == 'nt':
-        import ctypes
-        left, top, width, height = (ctypes.windll.user32.GetSystemMetrics(i) for i in (76, 77, 78, 79))
-    return (int(min(max(x, left), left + width - margin)), int(min(max(y, top), top + height - margin)))
+WIDTH = 350
+SIZES = {'Small': 0.85, 'Medium': 1.0, 'Large': 1.25}
+LEVELS = CHOICES['overlay_level'][0]
+MINIMIZED, NORMAL, EXPANDED = LEVELS
+MAX_TIMERS = {NORMAL: 6, EXPANDED: 4}
+CONFIRM_S = 3  # ending a session takes two clicks, the second within this time
 
 
-class Panel(tk.Toplevel):
-    def __init__(self, overlay, name):
-        app = overlay.app
+class Window(tk.Toplevel):
+    def __init__(self, app, title):
         super().__init__(app.root, bg=t.NAV)
         self.withdraw()
-        self.overlay, self.name = overlay, name
-        self.factor = SIZES[app.prefs['overlay_size']]
-        self.title(NAMES[name])
+        self.title(title)
         self.overrideredirect(True)
         self.attributes('-topmost', True)
-        self.width = t.px(WIDTHS[name] * self.factor)
-        self.bar = tk.Frame(self, bg=t.ACCENT)
-        self.bar_text = tk.Label(self.bar, text=NAMES[name], bg=t.ACCENT, fg=t.ACCENT_INK, font=t.font(13, True), anchor='w')
-        self.bar_text.pack(side='left', padx=t.px(10), pady=t.px(3))
-        self.bar_note = tk.Label(self.bar, text='arrastar', bg=t.ACCENT, fg=t.ACCENT_INK, font=t.font(13), anchor='e')
-        self.bar_note.pack(side='right', padx=t.px(10))
-        self.body = tk.Frame(self, bg=t.NAV, padx=t.px(13 * self.factor), pady=t.px(11 * self.factor))
-        self.body.pack(fill='both', expand=True)
-        self.inner = self.width - 2 * t.px(13 * self.factor)
-        self.build(self.body)
-        self._grabbed = (0, 0)
-        self._alpha = None
-        self._spread(self)
-        self.geometry('+%d+%d' % on_screen(app.root, *app.prefs['panels'].get(name, overlay.default_place(name))))
-
-    def _spread(self, widget):
-        widget.bind('<ButtonPress-1>', self._grab)
-        widget.bind('<B1-Motion>', self._drag)
-        widget.bind('<ButtonRelease-1>', lambda _: self.overlay.moved())
-        widget.bind('<ButtonPress-3>', self.overlay.menu)
-        for child in widget.winfo_children():
-            self._spread(child)
-
-    def _grab(self, event):
-        self._grabbed = event.x_root - self.winfo_x(), event.y_root - self.winfo_y()
-
-    def _drag(self, event):
-        if not self.overlay.locked:
-            self.geometry(f'+{event.x_root - self._grabbed[0]}+{event.y_root - self._grabbed[1]}')
-
-    def rect(self):
-        return self.winfo_rootx(), self.winfo_rooty(), self.winfo_width(), self.winfo_height()
-
-    def set_locked(self, locked):
-        if locked:
-            self.bar.pack_forget()
-        else:
-            self.bar.pack(fill='x', before=self.body)
+        self._alpha = self._at = None
 
     def set_visible(self, visible, opacity):
         """Opacity instead of withdraw: showing a window again could take the
@@ -87,190 +41,295 @@ class Panel(tk.Toplevel):
             self._alpha = alpha
             self.attributes('-alpha', alpha)
 
-    def mark_covering(self, hidden):
-        color = t.WARN if hidden else t.ACCENT
-        for widget in (self.bar, self.bar_text, self.bar_note):
-            widget.configure(bg=color)
-        self.bar_note.configure(text='tapa a leitura' if hidden else 'arrastar')
+    @property
+    def visible(self):
+        return bool(self._alpha)
+
+    def move(self, x, y):
+        if (x, y) != self._at:
+            self._at = x, y
+            self.geometry(f'+{x}+{y}')
+
+    def rect(self):
+        return self.winfo_rootx(), self.winfo_rooty(), self.winfo_width(), self.winfo_height()
 
 
-class TimersPanel(Panel):
-    def build(self, body):
-        self.rows = TimerRows(body, self.factor, self.inner)
-        self.rows.pack(fill='x')
-        self.alert = tk.Label(body, bg=t.NAV, fg=t.WARN, font=t.font(14, True, self.factor), anchor='w', padx=0,
-                              justify='left', wraplength=self.inner)
-        self.has_content = False
+class Bar(Window):
+    """The user's DPS, the time of the fight, one line of text and the buttons."""
+    def __init__(self, overlay, factor):
+        super().__init__(overlay.app, 'M&M Overlay')
+        self.overlay, app = overlay, overlay.app
+        def u(size):
+            return t.px(size * factor)
+        pad = u(8)
+        self.configure(padx=pad, pady=u(6))
+        top, size = tk.Frame(self, bg=t.NAV), u(26)
+        top.pack(fill='x')
+        grip = tk.Canvas(top, width=pad, height=size, bg=t.NAV, highlightthickness=0, bd=0)
+        for x in (1, 5):
+            for y in (5, 11, 17, 23):
+                grip.create_rectangle(u(x), u(y), u(x) + u(2), u(y) + u(2), fill=t.OTHER_BAR, width=0)
+        grip.pack(side='left', padx=(0, pad))
+        def part(parent, size, bold, color):
+            return tk.Label(parent, bg=t.NAV, fg=color, font=t.font(size, bold, factor), anchor='w', bd=0, padx=0, pady=0)
+        self.dps, self.unit = part(top, 18, True, t.INK), part(top, 13, False, t.MUTED)
+        self.fight, self.line = part(top, 15, False, t.SOFT), part(self, 13, False, t.MUTED)
+        self.unit.configure(text='DPS')
+        self.dps.pack(side='left')
+        self.unit.pack(side='left', padx=(u(4), 0), pady=(u(4), 0))
+        self.buttons = {}
+        buttons = tk.Frame(top, bg=t.NAV)
+        buttons.pack(side='right')
+        for name, icon, command in (('minus', 'minus', lambda: overlay.step(-1)), ('plus', 'plus', lambda: overlay.step(1)),
+                                    ('run', 'play', app.toggle_run),
+                                    ('end', 'stop', lambda: overlay.confirm('end', app.end_session)),
+                                    ('restart', 'restart', lambda: overlay.confirm('restart', app.new_session))):
+            b = self.buttons[name] = IconButton(buttons, icon, command, size, overlay.set_hint)
+            b.pack(side='left', padx=(pad if name == 'run' else u(3), 0))
+        self.fight.pack(side='right', padx=(0, pad))
+        self.room = t.px(WIDTH * factor) - 2 * pad
+        tk.Frame(self, bg=t.NAV, width=self.room, height=u(4)).pack()  # the width of the body
+        self.line.pack(fill='x')
+        self.line_font = t.font(13, False, factor)
+        for widget in (self, grip, top, self.dps, self.unit, self.fight, self.line):
+            widget.configure(cursor='fleur')
+            widget.bind('<ButtonPress-1>', self._grab)
+            widget.bind('<B1-Motion>', self._drag)
+            widget.bind('<ButtonRelease-1>', lambda _: overlay.moved())
+        self._right_click(self)
 
-    def show(self, view):
-        rows = view.timers[:MAX_TIMERS]
-        self.rows.show(rows or ([] if self.overlay.locked else [('0 s', 'Alvo', 'Habilidade', '', 0, False)]))
-        if view.alert:
-            set_text(self.alert, view.alert)
-            if not self.alert.winfo_manager():
-                self.alert.pack(anchor='w', pady=(t.px(8), 0))
-        elif self.alert.winfo_manager():
-            self.alert.pack_forget()
-        self.has_content = bool(rows or view.alert)
+    def _right_click(self, widget):
+        widget.bind('<ButtonPress-3>', self.overlay.menu)
+        for child in widget.winfo_children():
+            self._right_click(child)
 
+    def _grab(self, event):
+        self._grabbed = event.x_root - self.winfo_x(), event.y_root - self.winfo_y()
 
-class MePanel(Panel):
-    has_content = True
+    def _drag(self, event):
+        self.overlay.place(event.x_root - self._grabbed[0], event.y_root - self._grabbed[1], (event.x_root, event.y_root))
 
-    def build(self, body):
-        self.numbers = []
-        line = tk.Frame(body, bg=t.NAV, width=self.inner)
-        line.pack(fill='x')
-        for i in range(3):
-            line.columnconfigure(i, weight=1, uniform='n')
-            cell = tk.Frame(line, bg=t.NAV)
-            cell.grid(row=0, column=i, sticky='w')
-            value = tk.Label(cell, bg=t.NAV, fg=t.INK, font=t.font(22, True, self.factor), anchor='w')
-            value.pack(anchor='w')
-            name = tk.Label(cell, bg=t.NAV, fg=t.MUTED, font=t.font(13, False, self.factor), anchor='w')
-            name.pack(anchor='w')
-            self.numbers.append((value, name))
-        line.rowconfigure(0, minsize=t.px(46 * self.factor))
-        tk.Frame(body, bg=t.NAV, width=self.inner, height=0).pack()
-        self.problem = tk.Label(body, bg=t.NAV, fg=t.WARN, font=t.font(13, False, self.factor), anchor='w')
+    def show(self, view, text, color):
+        set_text(self.dps, view.dps)
+        set_text(self.fight, view.fight)
+        self.show_line(text, color)
 
-    def show(self, view):
-        for (value, name), (number, short) in zip(self.numbers, view.short_stats):
-            set_text(value, number)
-            set_text(name, short)
-        if view.problem:
-            set_text(self.problem, view.problem)
-            if not self.problem.winfo_manager():
-                self.problem.pack(anchor='w', pady=(t.px(4), 0))
-        elif self.problem.winfo_manager():
-            self.problem.pack_forget()
-
-
-class PartyPanel(Panel):
-    has_content = True
-
-    def build(self, body):
-        self.title_line = tk.Label(body, bg=t.NAV, fg=t.MUTED, font=t.font(13, False, self.factor), anchor='w', padx=0)
-        self.title_line.pack(fill='x', pady=(0, t.px(6 * self.factor)))
-        self.rows = RankRows(body, self.factor, self.inner)
-        self.rows.pack(fill='x')
-
-    def show(self, view):
-        set_text(self.title_line, view.mode_text)
-        self.rows.show(view.ranking)
+    def show_line(self, text, color):
+        set_text(self.line, fit(text, self.line_font, self.room), fg=color)
 
 
-KINDS = {'timers': TimersPanel, 'me': MePanel, 'party': PartyPanel}
+class Body(Window):
+    """Timers and party; expanded, also the user's damage, misses, resists and healing."""
+    def __init__(self, overlay, factor):
+        super().__init__(overlay.app, 'M&M Overlay details')
+        pad = t.px(12 * factor)
+        inner = t.px(WIDTH * factor) - 2 * pad
+        self.configure(padx=pad, pady=t.px(10 * factor))
+        self.gap = t.px(12 * factor)
+        self.alert = tk.Label(self, bg=t.NAV, fg=t.WARN, font=t.font(14, True, factor), anchor='w', justify='left',
+                              bd=0, padx=0, pady=0, wraplength=inner)
+        self.timers = TimerRows(self, factor, inner)
+        self.party = tk.Frame(self, bg=t.NAV)
+        self.metric = tk.Label(self.party, bg=t.NAV, fg=t.MUTED, font=t.font(13, False, factor), anchor='w', bd=0, padx=0)
+        self.metric.pack(fill='x', pady=(0, t.px(5 * factor)))
+        self.ranking = RankRows(self.party, factor, inner)
+        self.ranking.pack(fill='x')
+        self.tables = TableRows(self, factor, inner)
+        self.parts = [self.alert, self.timers, self.party, self.tables]
+        self._packed = []
+        self._details_at = None
+
+    def arrange(self, wanted):
+        if wanted != self._packed:
+            for part in self._packed:
+                part.pack_forget()
+            for i, part in enumerate(wanted):
+                part.pack(fill='x', pady=(self.gap if i else 0, 0))
+            self._packed = wanted
+
+    @property
+    def has_content(self):
+        return bool(self._packed)
+
+    def show_timers(self, view, prefs):
+        level = prefs['overlay_level']
+        rows = view.timers[:MAX_TIMERS.get(level, 0)] if prefs['show_timers'] else []
+        self.timers.show(rows)
+        set_text(self.alert, view.alert or self.alert.cget('text'))
+        shown = {self.alert: view.alert, self.timers: rows, self.party: prefs['show_party'] or level == EXPANDED,
+                 self.tables: level == EXPANDED and self.tables._data}
+        self.arrange([part for part in self.parts if shown[part] and level != MINIMIZED])
+
+    def show(self, view, app):
+        level = app.prefs['overlay_level']
+        if level != MINIMIZED:
+            set_text(self.metric, view.mode_text)
+            self.ranking.show(view.ranking)
+        if level == EXPANDED and self._details_at != app.personal.version:
+            self._details_at = app.personal.version
+            lines = []
+            for columns, rows in details(app).items():
+                lines += [('', '', '', '')] * bool(lines) + [(*columns, True), *rows]
+            self.tables.show(lines)
+        self.show_timers(view, app.prefs)
 
 
 class Overlay:
     def __init__(self, app):
         self.app = app
-        self.locked = app.prefs['overlay_locked']
-        self.hidden = False
         self.behind = False  # another program is in front of the game
-        self.panels: dict[str, Panel] = {}
-        self.toolbar = None
+        self.bar: Bar | None = None
+        self.body: Body | None = None
+        self.hint = ''
+        self._armed, self._armed_until = '', 0.0
+        self._above = False
         self.rebuild()
 
-    def default_place(self, name):
-        w, h = self.app.root.winfo_screenwidth(), self.app.root.winfo_screenheight()
-        return {'timers': (t.px(24), t.px(90)), 'me': ((w - t.px(310)) // 2, h * 3 // 5),
-                'party': (w - t.px(300), t.px(150))}[name]
+    @property
+    def hidden(self):
+        return self.bar is None
 
-    def wanted(self, name):
-        return not self.hidden and self.app.prefs[f'show_{name}']
+    @property
+    def level(self):
+        return self.app.prefs['overlay_level']
 
     def rebuild(self):
-        """After a change of size or of which panels are on."""
-        for panel in self.panels.values():
-            panel.destroy()
-        self.panels = {name: KINDS[name](self, name) for name in PANELS if self.wanted(name)}
+        """At the start and after a change of size."""
+        self.destroy()
+        factor = SIZES[self.app.prefs['overlay_size']]
+        self.bar, self.body = Bar(self, factor), Body(self, factor)
+        self.body.bind('<Configure>', lambda e: e.widget is self.body and self.place())
         if self.app.view is not None:
             self.render(self.app.view)
-        for panel in self.panels.values():
-            panel.set_locked(self.locked)
-            panel.deiconify()
-            panel.update_idletasks()  # creates the outer window that refresh_style changes
-        self._show_toolbar()
+        for window in (self.bar, self.body):
+            window.set_visible(False, 0)  # never at the wrong place, not even for a moment
+            window.deiconify()
+            window.update_idletasks()  # creates the outer window that refresh_style changes
+        self.place()
         self.refresh_style()
 
-    def _show_toolbar(self):
-        if self.toolbar is not None:
-            self.toolbar.destroy()
-            self.toolbar = None
-        if self.locked or not self.panels:
-            return
-        bar = self.toolbar = tk.Toplevel(self.app.root, bg=t.NAV, padx=t.px(14), pady=t.px(10))
-        bar.overrideredirect(True)
-        bar.attributes('-topmost', True)
-        self.hint = label(bar, '', 14)
-        self.hint.pack(side='left', padx=(0, t.px(16)))
-        button(bar, 'Trancar overlay', lambda: self.app.lock_overlay(True), primary=True).pack(side='left')
-        self.check_covered()
-        bar.update_idletasks()
-        bar.geometry(f'+{(bar.winfo_screenwidth() - bar.winfo_reqwidth()) // 2}+{t.px(16)}')
-
-    def set_locked(self, locked):
-        self.locked = locked
-        for panel in self.panels.values():
-            panel.set_locked(locked)
-        self._show_toolbar()
-        if self.app.view is not None:
-            self.render(self.app.view)
-        self.refresh_style()
+    def destroy(self):
+        for window in (self.bar, self.body):
+            if window is not None:
+                window.destroy()
+        self.bar = self.body = None
 
     def set_hidden(self, hidden):
         if hidden != self.hidden:
-            self.hidden = hidden
-            self.rebuild()
+            self.destroy() if hidden else self.rebuild()
+
+    # Place and size
+    def place(self, x=None, y=None, pointer=None):
+        """Inside one monitor, with the body under the bar, or over it when it does not fit."""
+        bar, body, root = self.bar, self.body, self.app.root
+        if bar is None:
+            return
+        width, height = bar.winfo_reqwidth(), bar.winfo_reqheight()
+        if x is None:
+            x, y = bar._at or self.app.prefs['overlay_at'] or (root.winfo_screenwidth() - width - t.px(24), t.px(150))
+        left, top, right, bottom = native.monitor_at(*(pointer or (x + width // 2, y + height // 2))) or (
+            0, 0, root.winfo_screenwidth(), root.winfo_screenheight())
+        x, y = max(left, min(x, right - width)), max(top, min(y, bottom - height))
+        bar.move(x, y)
+        tall = body.winfo_reqheight()
+        over, under = y - tall >= top, y + height + tall <= bottom
+        if over != under:
+            self._above = over
+        elif not over:
+            self._above = y - top > bottom - y - height  # fits nowhere: the larger side
+        body.move(x, y - tall if self._above else y + height)
+
+    def moved(self):
+        if self.bar._at:
+            self.app.prefs['overlay_at'] = list(self.bar._at)
+            self.show_line()
+            self.app.save_preferences()
+
+    def step(self, by):
+        at = LEVELS.index(self.level) + by
+        if 0 <= at < len(LEVELS):
+            self.app.set_overlay_level(LEVELS[at])
+
+    def covering(self) -> list[str]:
+        """Windows being read that are under the overlay."""
+        regions = self.app.regions()
+        return sorted({name for window in (self.bar, self.body) if window is not None and window.visible
+                       for name in covered(window.rect(), regions)})
 
     def refresh_style(self):
         """Opacity and click-through; cheap enough to repeat."""
-        for panel in self.panels.values():
-            visible = not self.locked or (not self.behind and panel.has_content)
-            panel.set_visible(visible, self.app.opacity.get())
-            native.set_click_through(panel, self.locked)
+        if self.bar is None:
+            return
+        opacity, on = self.app.opacity.get(), not self.behind
+        self.bar.set_visible(on, opacity)
+        self.body.set_visible(on and self.body.has_content, opacity)
+        native.set_click_through(self.bar, not on)
+        native.set_click_through(self.body, True)
 
-    def covering(self) -> dict[str, list[str]]:
-        """Panels over a window that is being read, and which windows."""
-        regions = self.app.regions()
-        return {name: hidden for name, panel in self.panels.items() if (hidden := covered(panel.rect(), regions))}
+    # Session buttons
+    def confirm(self, name, action):
+        """No question in a window: it would take the keyboard from the game."""
+        if self._armed == name and time.time() < self._armed_until:
+            self._armed = ''
+            action()
+        else:
+            self._armed, self._armed_until = name, time.time() + CONFIRM_S
+        self.show_line()
 
-    def check_covered(self):
-        found = self.covering()
-        for name, panel in self.panels.items():
-            panel.mark_covering(name in found)
-        text = 'Arrasta os painéis para onde quiseres.'
-        if found:
-            name, hidden = next(iter(found.items()))
-            text = f'Afasta o painel {NAMES[name]} da {TITLES[hidden[0]].lower()}.'
-        if self.toolbar is not None:
-            set_text(self.hint, text)
-        return found
+    def set_hint(self, text):
+        self.hint = text
+        if not text:
+            self._armed = ''  # the pointer left the button
+        self.show_line()
 
-    def moved(self):
-        if not self.locked:
-            self.app.prefs['panels'].update({n: [p.winfo_x(), p.winfo_y()] for n, p in self.panels.items()})
-            self.check_covered()
-            self.app.save_preferences()
+    def line(self) -> tuple[str, str]:
+        """The one line of text of the bar, most important first."""
+        app, view = self.app, self.app.view
+        if self._armed and time.time() < self._armed_until:
+            return {'end': 'Click again to end and save', 'restart': 'Click again to restart'}[self._armed], t.WARN
+        if self.hint:
+            return self.hint, t.SOFT
+        hidden = self.covering()
+        if hidden:
+            return f'Covers the {TITLES[hidden[0]].lower()}: move it', t.WARN
+        alone = self.level == MINIMIZED or not app.prefs['show_timers']
+        if view.alert and self.level == MINIMIZED:
+            return view.alert, t.WARN
+        text, fine = app.capture_quality()
+        if app.capturing and alone and view.next_timer:
+            clock, ability, target, low = view.next_timer
+            return f'{clock}  {ability}: {target}', t.WARN if low else t.INK
+        return text, t.MUTED if fine or not app.capturing else t.WARN
+
+    def show_line(self):
+        if self.bar is not None and self.app.view is not None:
+            self.bar.show_line(*self.line())
 
     def menu(self, event):
-        menu = tk.Menu(self.app.root, tearoff=0)
+        app, menu = self.app, tk.Menu(self.app.root, tearoff=0)
         for mode in MODES:
-            menu.add_radiobutton(label=mode_label(mode, self.app.prefs['dps_window']), value=mode, variable=self.app.mode)
+            menu.add_radiobutton(label=mode_label(mode, app.prefs['dps_window']), value=mode, variable=app.mode)
         menu.add_separator()
-        menu.add_command(label='Trancar overlay', command=lambda: self.app.lock_overlay(True))
-        menu.add_command(label='Definições', command=self.app.show_settings)
-        menu.add_command(label='Ocultar overlay', command=self.app.hide_overlay)
+        menu.add_command(label='Settings', command=app.show_settings)
+        menu.add_command(label='Hide overlay', command=app.hide_overlay)
         menu.tk_popup(event.x_root, event.y_root)
 
-    def render(self, view):
-        for panel in self.panels.values():
-            panel.show(view)
+    # Content
+    def show_timers(self, view):
+        if self.bar is not None:
+            self.body.show_timers(view, self.app.prefs)
+            self.show_line()
 
-    def destroy(self):
-        for window in [*self.panels.values(), self.toolbar]:
-            if window is not None:
-                window.destroy()
-        self.panels, self.toolbar = {}, None
+    def render(self, view):
+        if self.bar is None:
+            return
+        app, buttons = self.app, self.bar.buttons
+        self.bar.show(view, *self.line())
+        self.body.show(view, app)
+        buttons['minus'].show('minus', 'Show less', self.level != MINIMIZED)
+        buttons['plus'].show('plus', 'Show more', self.level != EXPANDED)
+        started = app.session_started()
+        buttons['run'].show(*(('pause', 'Pause reading') if app.capturing else
+                              ('play', 'Resume reading' if started else 'Start reading')))
+        buttons['end'].show('stop', 'End session and save', started)
+        buttons['restart'].show('restart', 'Save and restart')

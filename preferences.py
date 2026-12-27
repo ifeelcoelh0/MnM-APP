@@ -1,29 +1,45 @@
-"""What the user can choose in Definições. Validated here, stored in ui.json."""
+"""What the user can choose in Settings. Validated here, stored in ui.json."""
 from __future__ import annotations
 
 CHOICES = {  # key: (allowed values, default)
-    'overlay_size': (('Pequeno', 'Médio', 'Grande'), 'Médio'),
+    'overlay_size': (('Small', 'Medium', 'Large'), 'Medium'),
+    'overlay_level': (('minimized', 'normal', 'expanded'), 'normal'),
     'dps_window': ((15, 30, 60), 60),
     'fight_idle': ((5, 10, 20), 10),
     'warn_seconds': ((3, 5, 10), 5),
 }
 SWITCHES = {
-    'show_timers': True, 'show_me': True, 'show_party': True,
-    'overlay_locked': True, 'only_with_game': False,
+    'show_timers': True, 'show_party': True, 'only_with_game': False,
     'sound': True, 'alert_mez': True, 'alert_resist': True, 'alert_buff': False, 'show_estimated': True,
     'check_updates': True,
 }
-SHORTCUTS = {'lock': 'Ctrl+Alt+O', 'pause': 'Ctrl+Alt+P', 'new_session': 'Ctrl+Alt+N'}
-PANELS = ('timers', 'me', 'party')
+SHORTCUTS = {'size': 'Ctrl+Alt+O', 'pause': 'Ctrl+Alt+P', 'new_session': 'Ctrl+Alt+N'}
+OLD_SIZES = {'Pequeno': 'Small', 'Médio': 'Medium', 'Grande': 'Large'}
 
 
 def _number(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
+def _place(value) -> list[int] | None:
+    usable = isinstance(value, list) and len(value) == 2 and all(_number(v) for v in value)
+    return [int(v) for v in value] if usable else None
+
+
+def _from_before(data: dict) -> dict:
+    """Choices saved up to 0.9.0-beta5: in Portuguese, and with three separate panels."""
+    data = {**data, 'overlay_size': OLD_SIZES.get(str(data.get('overlay_size')), data.get('overlay_size'))}
+    panels, keys = data.get('panels'), data.get('shortcuts')
+    if 'overlay_at' not in data and isinstance(panels, dict):
+        data['overlay_at'] = panels.get('party')
+    if isinstance(keys, dict) and 'size' not in keys and 'lock' in keys:
+        data['shortcuts'] = {**keys, 'size': keys['lock']}  # the overlay no longer has to be unlocked
+    return data
+
+
 def load(data: dict) -> dict:
     """Every usable choice; anything invalid falls back to its default."""
-    found = {}
+    data, found = _from_before(data), {}
     for key, (allowed, default) in CHOICES.items():
         value = data.get(key)
         found[key] = value if type(value) is type(default) and value in allowed else default
@@ -32,10 +48,7 @@ def load(data: dict) -> dict:
     keys = data.get('shortcuts') if isinstance(data.get('shortcuts'), dict) else {}
     found['shortcuts'] = {a: keys[a] if isinstance(keys.get(a), str) and parse_shortcut(keys[a]) else default
                           for a, default in SHORTCUTS.items()}
-    places = data.get('panels') if isinstance(data.get('panels'), dict) else {}
-    found['panels'] = {name: [int(v) for v in places[name]] for name in PANELS
-                       if isinstance(places.get(name), list) and len(places[name]) == 2
-                       and all(_number(v) for v in places[name])}
+    found['overlay_at'] = _place(data.get('overlay_at'))  # None until it is dragged
     found['game_exe'] = data['game_exe'] if isinstance(data.get('game_exe'), str) else ''
     return found
 

@@ -38,7 +38,7 @@ class Alerts:
                 continue
             wanted = self.prefs['alert_mez'] if t.group == 'mez' else t.group == 'buff' and self.prefs['alert_buff']
             if wanted:
-                self.raise_alert('ending', f'{t.ability} a acabar: {t.target}', now)
+                self.raise_alert('ending', f'{t.ability} ending: {t.target}', now)
         self._warned &= alive
 
     def on_moment(self, m, player: str, broken_mez, now: float):
@@ -46,6 +46,6 @@ class Alerts:
         if now - m.timestamp > FRESH_S:
             return
         if m.kind == 'resist' and m.actor == player and self.prefs['alert_resist']:
-            self.raise_alert('resist', f'{m.ability} resistido: {m.target}', now)
+            self.raise_alert('resist', f'{m.ability} resisted: {m.target}', now)
         elif broken_mez and self.prefs['alert_mez']:
-            self.raise_alert('broken', f'{broken_mez.ability} quebrado: {broken_mez.target}', now)
+            self.raise_alert('broken', f'{broken_mez.ability} broken: {broken_mez.target}', now)

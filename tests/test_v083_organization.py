@@ -104,23 +104,23 @@ class MainWindowTests(unittest.TestCase):
     def test_four_pages_and_overlay_share_controller_actions(self):
         from ui.main_window import CombatPage, GroupPage, SessionsPage, SettingsPage
         pages=self.ui.main_ui.pages
-        self.assertEqual(set(pages), {'combate','grupo','sessoes','definicoes'})
-        self.assertIsInstance(pages['combate'],CombatPage)
-        self.assertIsInstance(pages['grupo'],GroupPage)
-        self.assertIsInstance(pages['sessoes'],SessionsPage)
-        self.assertIsInstance(pages['definicoes'],SettingsPage)
+        self.assertEqual(set(pages), {'combat','group','sessions','settings'})
+        self.assertIsInstance(pages['combat'],CombatPage)
+        self.assertIsInstance(pages['group'],GroupPage)
+        self.assertIsInstance(pages['sessions'],SessionsPage)
+        self.assertIsInstance(pages['settings'],SettingsPage)
         for target in pages:
             self.ui.main_ui.show_page(target)
             self.root.update()
             self.assertEqual(self.ui.main_ui.selected_page,target)
         self.ui.show_settings()
-        self.assertEqual(self.ui.main_ui.selected_page,'definicoes')
+        self.assertEqual(self.ui.main_ui.selected_page,'settings')
         # Assert the original button is wired to the controller without
         # starting real OCR (which would open a modal Tesseract warning).
         self.assertIn('toggle_run', str(self.ui.live_button.cget('command')))
 
     def test_group_add_remove_friend_and_pet_without_confusing_library(self):
-        group=self.ui.main_ui.pages['grupo']
+        group=self.ui.main_ui.pages['group']
         self.ui.player_choice.set('Jumel')
         self.ui.add_party_player()
         self.assertIn('Jumel',self.ui.config.members)
@@ -144,13 +144,13 @@ class MainWindowTests(unittest.TestCase):
         self.ui.other.set('')
         self.ui.apply_config()
         self.ui.stats.add(parse_line('You pierce a bat for 4 points of damage.',self.ui.config,110)[0])
-        page=self.ui.main_ui.pages['sessoes']
-        self.ui.main_ui.show_page('sessoes')
+        page=self.ui.main_ui.pages['sessions']
+        self.ui.main_ui.show_page('sessions')
         self.assertEqual(page.items,[archive])
         self.assertEqual(self.ui.stats.event_count,1)
         page.select(archive)
         self.assertEqual(page.totals._shown[0][:2],('Jumel','24'))
-        self.assertEqual(self.ui.stats.report(110)['totals']['Tu']['damage'],4)
+        self.assertEqual(self.ui.stats.report(110)['totals']['You']['damage'],4)
 
 
 if __name__=='__main__': unittest.main()

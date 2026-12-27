@@ -34,7 +34,7 @@ def use_real_pixels():
         try:
             ctypes.windll.user32.SetProcessDPIAware()
         except (AttributeError, OSError) as exc:
-            log.warning('Escala do ecrã por definir: %s', exc)
+            log.warning('Screen scale not set: %s', exc)
 
 
 def let_the_game_go_first():
@@ -47,9 +47,9 @@ def let_the_game_go_first():
         kernel32.GetCurrentProcess.restype = ctypes.c_void_p
         kernel32.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
         if not kernel32.SetPriorityClass(kernel32.GetCurrentProcess(), BELOW_NORMAL):
-            log.warning('Prioridade por definir')
+            log.warning('Priority not set')
     except (AttributeError, OSError) as exc:
-        log.warning('Prioridade por definir: %s', exc)
+        log.warning('Priority not set: %s', exc)
 
 
 def _user32():
@@ -85,7 +85,28 @@ def set_click_through(window, on: bool):
         if after != before:
             user32.SetWindowLongPtrW(handle, GWL_EXSTYLE, after)
     except (AttributeError, OSError) as exc:
-        log.warning('Overlay sem cliques transparentes: %s', exc)
+        log.warning('Overlay without click-through: %s', exc)
+
+
+def monitor_at(x: int, y: int) -> tuple[int, int, int, int] | None:
+    """(left, top, right, bottom) of the monitor nearest to this point, or None when unknown."""
+    if not WINDOWS:
+        return None
+    try:
+        from ctypes import wintypes as w
+
+        class Info(ctypes.Structure):
+            _fields_ = [('size', w.DWORD), ('monitor', w.RECT), ('work', w.RECT), ('flags', w.DWORD)]
+        user32 = ctypes.windll.user32
+        user32.MonitorFromPoint.argtypes, user32.MonitorFromPoint.restype = [w.POINT, w.DWORD], w.HANDLE
+        user32.GetMonitorInfoW.argtypes = [w.HANDLE, ctypes.POINTER(Info)]
+        info = Info(size=ctypes.sizeof(Info))
+        if not user32.GetMonitorInfoW(user32.MonitorFromPoint(w.POINT(int(x), int(y)), 2), ctypes.byref(info)):
+            return None
+        r = info.monitor  # the whole of it: a game may cover the taskbar
+        return r.left, r.top, r.right, r.bottom
+    except (AttributeError, OSError):
+        return None
 
 
 def _program(handle) -> str:
@@ -169,7 +190,7 @@ class Shortcuts:
             for number in actions:
                 user32.UnregisterHotKey(None, number)
         except Exception as exc:
-            log.warning('Atalhos indisponíveis: %s', exc)
+            log.warning('Shortcuts unavailable: %s', exc)
         finally:
             ready.set()
 

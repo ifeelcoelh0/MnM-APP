@@ -21,13 +21,21 @@ from windows import PERSONAL
 
 class Preferences(unittest.TestCase):
     def test_invalid_choices_fall_back_one_by_one(self):
-        found = preferences.load({'dps_window': 30, 'warn_seconds': 7, 'fight_idle': True, 'sound': 'sim',
-                                  'show_me': False, 'panels': {'me': [5, 'x'], 'party': [4.6, -9]},
-                                  'shortcuts': {'lock': 'F8', 'pause': 'Alt+F9'}})
-        self.assertEqual((found['dps_window'], found['warn_seconds'], found['fight_idle'], found['sound'], found['show_me']),
+        found = preferences.load({'dps_window': 30, 'warn_seconds': 7, 'fight_idle': True, 'sound': 'yes',
+                                  'show_party': False, 'overlay_at': [5, 'x'], 'overlay_level': 'huge',
+                                  'shortcuts': {'size': 'F8', 'pause': 'Alt+F9'}})
+        self.assertEqual((found['dps_window'], found['warn_seconds'], found['fight_idle'], found['sound'], found['show_party']),
                          (30, 5, 10, True, False))
-        self.assertEqual(found['panels'], {'party': [4, -9]})
-        self.assertEqual(found['shortcuts'], {'lock': 'Ctrl+Alt+O', 'pause': 'Alt+F9', 'new_session': 'Ctrl+Alt+N'})
+        self.assertEqual((found['overlay_at'], found['overlay_level']), (None, 'normal'))
+        self.assertEqual(found['shortcuts'], {'size': 'Ctrl+Alt+O', 'pause': 'Alt+F9', 'new_session': 'Ctrl+Alt+N'})
+
+    def test_choices_of_the_portuguese_versions_are_kept(self):
+        from app import valid_preferences
+        found = valid_preferences({'mode': 'Cura total', 'overlay_size': 'Grande', 'show_me': True, 'overlay_locked': False,
+                                   'panels': {'party': [4.6, -9], 'me': [1, 2]}, 'shortcuts': {'lock': 'Ctrl+F8'}})
+        self.assertEqual((found['mode'], found['overlay_size'], found['overlay_at'], found['shortcuts']['size']),
+                         ('Total healing', 'Large', [4, -9], 'Ctrl+F8'))
+        self.assertEqual(preferences.load(found), {k: v for k, v in found.items() if k != 'mode'})  # and saved again
 
     def test_shortcuts_never_take_a_plain_key(self):
         self.assertEqual(preferences.parse_shortcut('Ctrl+Alt+O'), (3, 0x4F))
@@ -64,7 +72,7 @@ class Warnings(unittest.TestCase):
         for now in (120, 125, 126, 129):
             self.alerts.check([t], now)
         self.assertEqual((self.heard, self.alerts.current(126), self.alerts.current(132)),
-                         (['ending'], 'Mesmerize a acabar: a bat', ''))
+                         (['ending'], 'Mesmerize ending: a bat', ''))
 
     def test_old_lines_and_disabled_warnings_stay_silent(self):
         resist = Moment(100.0, 'resist', 'Pedra', 'Exhaustion', 'a bat', '', 'assumed', PERSONAL)
@@ -74,7 +82,7 @@ class Warnings(unittest.TestCase):
         self.assertEqual((self.heard, self.alerts.message), ([], ''))
         self.prefs['alert_resist'], self.prefs['sound'] = True, False
         self.alerts.on_moment(resist, 'Pedra', None, 101.0)
-        self.assertEqual((self.heard, self.alerts.current(102.0)), ([], 'Exhaustion resistido: a bat'))
+        self.assertEqual((self.heard, self.alerts.current(102.0)), ([], 'Exhaustion resisted: a bat'))
 
 
 HIT = 'You hit a bat for {} points of damage.'
@@ -154,34 +162,91 @@ class Interface(AppCase):
                 app.set_class('Pedra', class_name)
                 app.render()
                 self.settle()
-                page = app.main_ui.pages['combate']
+                page = app.main_ui.pages['combat']
                 self.assertEqual(len(page.blocks['mez'][0]._data), 1, class_name)  # a running mez is always visible
             for name in app.main_ui.pages:
                 app.main_ui.show_page(name)
                 self.settle()
-            app.main_ui.show_page('combate')
+            app.main_ui.show_page('combat')
 
-    def test_overlay_is_saved_locked_and_warns_when_it_covers_a_reading(self):
+    def test_overlay_shows_more_and_less(self):
+        app, now = self.ui, time.time()
+        app.ingest_lines(['You hit a bat for 50 points of damage.', 'You try to hit a bat, but miss!', 'a bat resists your Exhaustion!',
+                          'Your Touch of Nature heals Grolm for 13 Health.'], now)
+        app.start_timer_by_hand('Mesmerize', 'a bat')
+        app.show_overlay()
+        overlay = app.overlay
+        self.assertEqual((overlay.bar.dps.cget('text'), overlay.bar.fight.cget('text')), ('0.8', '0:00'))
+        shown = {}
+        for level in ('minimized', 'normal', 'expanded'):
+            app.set_overlay_level(level)
+            self.settle()
+            shown[level] = [overlay.body.parts.index(p) for p in overlay.body._packed]
+            self.assertEqual(overlay.body.visible, level != 'minimized')
+        self.assertEqual(shown, {'minimized': [], 'normal': [0, 1, 2], 'expanded': [0, 1, 2, 3]})
+        self.assertEqual([row[:4] for row in overlay.body.tables._data if row[0]],
+                         [('Your damage', 'Hits', 'Misses', 'Damage'), ('Hit', '1', '1', '50'),
+                          ('Resists', '', 'Resisted', '%'), ('Exhaustion', '', '1', '?'),
+                          ('Your healing', '', 'Heals', 'Healed'), ('Touch of Nature', '', '1', '13')])
+        overlay.step(1)  # already the largest
+        self.assertEqual(app.prefs['overlay_level'], 'expanded')
+        app.capturing = True
+        overlay.step(-1)
+        overlay.step(-1)
+        self.assertIn('Exhaustion resisted', overlay.line()[0])
+        app.alerts.until = 0
+        app.render()
+        self.assertIn('Mesmerize: a bat', overlay.line()[0])
+        app.capturing = False
+
+    def test_overlay_stays_on_screen_and_its_place_is_saved(self):
         app = self.ui
         app.show_overlay()
-        app.lock_overlay(False)
+        overlay, high = app.overlay, app.root.winfo_screenheight()
+        overlay.place(300, 310)
         self.settle()
-        x, y, w, h = app.overlay.panels['party'].rect()
+        self.assertEqual(overlay.body._at, (300, 310 + overlay.bar.winfo_reqheight()))
+        overlay.moved()
+        overlay.place(99999, high)
+        self.settle()
+        x, y, w, h = overlay.bar.rect()
+        self.assertEqual((x + w, y + h), (app.root.winfo_screenwidth(), high))
+        self.assertEqual(overlay.body._at[1] + overlay.body.winfo_height(), y)  # above the bar
         app.region = {'left': x + 5, 'top': y + 5, 'width': w, 'height': h}
-        self.assertEqual(list(app.overlay.check_covered()), ['party'])
+        self.assertEqual((overlay.covering(), overlay.line()[0]), ([''], 'Covers the combat window: move it'))
         app.region = None
-        self.assertEqual(app.overlay.check_covered(), {})
-        app.overlay.panels['party'].geometry('+300+310')
-        self.settle()
-        app.overlay.moved()
-        app.lock_overlay(True)
-        self.assertIsNone(app.overlay.toolbar)
-        app.set_pref('show_me', False)
-        self.assertEqual(set(app.overlay.panels), {'timers', 'party'})
+        self.assertEqual(overlay.covering(), [])
+        app.set_overlay_level('minimized')
         app.close()
         again = self.open()
-        self.assertEqual((again.prefs['panels']['party'], again.prefs['show_me'], again.prefs['overlay_locked']),
-                         ([300, 310], False, True))
+        self.assertEqual((again.prefs['overlay_at'], again.prefs['overlay_level']), ([300, 310], 'minimized'))
+
+    def test_ending_takes_two_clicks_and_keeps_the_session(self):
+        app = self.ui
+        app.show_overlay()
+        app.ingest_lines([HIT.format(50)], time.time())
+        app.render()
+        end = app.overlay.bar.buttons['end']
+        end.command()
+        self.assertEqual((app.stats.event_count, app.overlay.line()[0]), (1, 'Click again to end and save'))
+        app.overlay.set_hint('')  # the pointer left: the click is forgotten
+        end.command()
+        self.assertEqual(app.stats.event_count, 1)
+        end.command()
+        self.assertEqual((app.stats.event_count, app.capturing, app.session_started()), (0, False, False))
+        self.assertEqual([p.name[:8] for p in (self.d / 'sessions').glob('*.sqlite3')], ['session_'])
+        with mock.patch.object(app, 'start_live', return_value=True) as start:
+            app.toggle_run()  # another session, with no question about the one that ended
+        start.assert_called_once()
+        self.box.askyesnocancel.assert_not_called()
+
+    def test_a_session_that_cannot_be_saved_stays_open(self):
+        app = self.ui
+        app.ingest_lines([HIT.format(50)], time.time())
+        with mock.patch.object(self.app, 'archive_and_rotate', side_effect=OSError('disk full')):
+            app.end_session()
+        self.assertEqual((app.stats.event_count, app.capture_quality()[0]), (1, 'Paused'))
+        self.box.showerror.assert_called_once()
 
     def test_a_correction_reaches_the_personal_numbers(self):
         def scan(at, *lines):
@@ -211,18 +276,18 @@ class Interface(AppCase):
 
     def test_only_the_visible_page_is_refreshed(self):
         pages = self.ui.main_ui.pages
-        with mock.patch.object(pages['combate'], 'update_view') as hidden, \
-                mock.patch.object(pages['grupo'], 'update_view') as shown:
-            self.ui.main_ui.show_page('grupo')
+        with mock.patch.object(pages['combat'], 'update_view') as hidden, \
+                mock.patch.object(pages['group'], 'update_view') as shown:
+            self.ui.main_ui.show_page('group')
             self.ui.render()
         self.assertEqual((hidden.called, shown.called), (False, True))
 
     def test_choices_reach_the_numbers_and_the_disk(self):
         app = self.ui
         app.set_pref('dps_window', 15)
-        app.main_ui.show_page('combate')
-        self.assertEqual((app.get_report()['window'], app.main_ui.pages['combate'].mode_box.cget('values')[0]),
-                         (15, 'DPS, últimos 15 s'))
+        app.main_ui.show_page('combat')
+        self.assertEqual((app.get_report()['window'], app.main_ui.pages['combat'].mode_box.cget('values')[0]),
+                         (15, 'DPS, last 15 s'))
         app.set_shortcut('pause', 'Ctrl+Alt+O')  # already used to lock
         self.assertEqual(app.prefs['shortcuts']['pause'], 'Ctrl+Alt+P')
         app.close()

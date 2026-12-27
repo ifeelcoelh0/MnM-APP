@@ -1,7 +1,7 @@
 """Offline audit of previously reconciled OCR decisions. Never changes session data.
 
 Usage:
-    py -3.12 replay_diagnostic.py mnm_diagnostico.json --me Tu \
+    py -3.12 replay_diagnostic.py mnm_diagnostic.json --me You \
         --players Quero Grolm Dawnmere Tolvaro
 
 The diagnostic stores only the last 500 scans, not all screenshots. Re-parsing
@@ -52,7 +52,7 @@ def audit(path: Path, config: PartyConfig) -> dict:
 def main():
     p=argparse.ArgumentParser(description='Audit old OCR decisions without modifying any session.')
     p.add_argument('diagnostic',type=Path)
-    p.add_argument('--me',default='Tu')
+    p.add_argument('--me',default='You')
     p.add_argument('--players',nargs='*',default=[])
     args=p.parse_args()
     cfg=PartyConfig(args.me,args.players,pets={},aliases={})

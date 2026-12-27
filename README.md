@@ -1,62 +1,71 @@
 # M&M Companion
 
-Aplicação **experimental** para Windows 10/11. Lê por OCR o texto das janelas de combate de Monsters & Memories e mostra os teus números, os teus timers e a comparação de DPS da party. Lê apenas os píxeis das zonas que escolhes; não acede a ficheiros nem à memória do jogo.
+An **experimental** app for Windows 10/11. It reads the text of the Monsters & Memories combat windows from the screen (OCR) and shows your numbers, your timers and how the DPS of the party compares. It only reads the pixels of the areas you choose; it does not access the game's files or memory.
 
-Projeto de fãs, sem ligação aos autores do jogo. Os formatos de algumas mensagens ainda são suposições. Ver `VALIDACAO_V09.md`.
+A fan project, not connected to the makers of the game. The formats of some messages are still guesses. See `VALIDATION.md`.
 
-## Instalar
+## Install
 
-1. Descarrega **MnM_Companion_Instalador.exe** da [última versão](https://github.com/ifeelcoelh0/MnM-APP/releases/latest).
-2. Abre-o. Se o Windows mostrar "O Windows protegeu o seu PC", carrega em **Mais informações → Executar mesmo assim**: a app não tem assinatura paga.
-3. Na primeira abertura, escolhe se queres trazer o histórico de uma versão antiga. Fecha-a antes.
+1. Download **MnM_Companion_Setup.exe** from the [latest version](https://github.com/ifeelcoelh0/MnM-APP/releases/latest).
+2. Open it. If Windows shows "Windows protected your PC", choose **More info → Run anyway**: the app has no paid signature.
+3. The first time it opens, choose whether to bring the history of an old version. Close that version first.
 
-Não precisas de instalar Python nem Tesseract.
+You do not need to install Python or Tesseract.
 
-## Atualizar
+## Update
 
-Quando houver uma versão nova, aparece um botão **Atualizar** no menu. Também podes procurar em **Definições → Atualizações**. A app fecha, atualiza e volta a abrir.
+When there is a new version, an **Update** button appears in the menu. You can also look for one in **Settings → Updates**. The app closes, updates and opens again.
 
-O histórico e as definições ficam em `%LOCALAPPDATA%\MnM Companion\data` e não são apagados ao atualizar nem ao desinstalar.
+Your history and settings are in `%LOCALAPPDATA%\MnM Companion\data`. Neither updating nor uninstalling deletes them.
 
-## Primeira utilização
+## First use
 
-1. **Grupo**: escreve o nome da tua personagem, escolhe a classe, junta a party e indica o dono de cada pet.
-2. **Definições → Janelas do jogo**: escolhe a zona da janela pessoal e a da party. Recorta só o texto, sem a barra de scroll. Se tinhas uma só zona, escolhe agora as duas.
-3. **Testar leitura**: confirma que o texto lido corresponde à imagem.
-4. **Iniciar leitura**. O texto que já estava no ecrã não conta.
-5. **Combate → Mostrar overlay**. Ctrl+Alt+O destranca o overlay para o arrastares e volta a trancar. Não o ponhas por cima de uma zona de leitura.
+1. **Group**: write the name of your character, choose the class, add the party and set the owner of each pet.
+2. **Settings → Game windows**: choose the area of the personal window and of the party window. Include only the text, without the scroll bar.
+3. **Test the reading**: check that the text matches the image.
+4. **Start reading**. Text that was already on screen does not count. The overlay appears.
 
-O jogo deve estar em janela ou em janela sem margens. Em ecrã inteiro exclusivo, o overlay pode não aparecer.
+The game must run in a window or in a borderless window. In exclusive full screen the overlay may not appear.
 
-## Páginas
+## Overlay
 
-| Página | O que tem |
+A small bar that you can always click. Everything under it lets your clicks through to the game.
+
+- **Move**: drag the bar. Do not place the overlay over a reading area; the bar warns you if you do.
+- **− and +**: minimized (your DPS, the time of the fight and the next timer to end), normal (timers and party) or expanded (also your damage by ability, misses, resists and healing). Ctrl+Alt+O goes through the three.
+- **Pause / resume** the reading.
+- **End session** (■) and **restart** (↻) ask for a second click and always save the session in the history. Restart opens another one at once.
+- Right-click the bar to choose the metric of the ranking, open the settings or hide the overlay.
+
+## Pages
+
+| Page | What it has |
 | --- | --- |
-| **Combate** | DPS, cura, dano recebido, timers, resists, dano por ataque e ranking da party. A ordem depende da classe |
-| **Grupo** | Personagem, party, classes, pets e correção da sessão atual |
-| **Sessões** | Sessão atual e arquivadas, exportar CSV |
-| **Definições** | Zonas, overlay, avisos, contagem, atalhos, habilidades e diagnóstico |
+| **Combat** | DPS, healing, damage taken, timers, resists, damage by attack and party ranking. The order depends on the class |
+| **Group** | Character, party, classes, pets and correction of the current session |
+| **Sessions** | Current and saved sessions, CSV export |
+| **Settings** | Areas, overlay, alerts, counting, shortcuts, abilities and diagnostic |
 
-## O que conta de cada janela
+## What counts from each window
 
-- **Pessoal**: o teu dano e o dos teus pets, o dano que recebes, toda a cura, falhas, resists e timers.
-- **Party**: o dano feito e recebido pelos outros jogadores.
-- A janela de informação (XP, loot, moedas) ainda não é lida.
+- **Personal**: your damage and that of your pets, the damage you take, all healing, misses, resists and timers.
+- **Party**: the damage dealt and taken by the other players.
+- The information window (XP, loot, coin) is not read yet.
 
 ## Timers
 
-Começam quando o jogo mostra a mensagem do efeito, ou à mão em **Combate → Iniciar à mão**. "Estimado" quer dizer que a duração vem da base e o jogo não confirma o fim. Os timers perdem-se ao fechar a aplicação.
+They start when the game shows the message of the effect, or by hand in **Combat → Start by hand**. "Estimated" means that the duration comes from the ability list and the game does not confirm the end. Timers are lost when the app closes.
 
-## Base de habilidades
+## Ability list
 
-18 classes, com dados da comunidade. Pode ter erros ou estar desatualizada, e muitas habilidades não têm duração. **Definições → Habilidades → Importar** aceita CSV ou JSON; o exemplo está em `catalogo/exemplo_importacao.csv`. A licença (CC BY-NC-SA 4.0, sem uso comercial) está em `catalogo/LICENCA_DADOS.md` e tem de acompanhar os dados.
+18 classes, with community data. It may have mistakes or be out of date, and many abilities have no duration. **Settings → Abilities → Import** takes CSV or JSON; there is an example in `abilities/import_example.csv`. The licence (CC BY-NC-SA 4.0, no commercial use) is in `abilities/DATA_LICENCE.md` and must travel with the data.
 
-## Se algo correr mal
+## If something goes wrong
 
-Em **Definições → Diagnóstico**, exporta o diagnóstico: inclui as linhas que a aplicação não reconheceu. O registo de erros fica em `%LOCALAPPDATA%\MnM Companion\data\logs\app.log`.
+Export the diagnostic in **Settings → Diagnostic**: it includes the lines the app did not recognise. Errors are recorded in `%LOCALAPPDATA%\MnM Companion\data\logs\app.log`.
 
-## Para programar
+## Development
 
-- Python 3.12: `pip install -r requirements.txt` e `python app.py`. Assim os dados ficam em `data/`, ao lado do código.
-- Testes: `python -m unittest discover -s tests`.
-- Instalador: `python3 build/build_windows.py`, em Linux. No GitHub, a ação **Windows** constrói-o e experimenta-o; para publicar uma versão, muda `APP_VERSION`, e em **Actions → Windows** carrega em **Run workflow**.
+- Python 3.12: `pip install -r requirements.txt` and `python app.py`. The data then stays in `data/`, beside the code.
+- Tests: `python -m unittest discover -s tests`.
+- Installer: `python3 build/build_windows.py`, on Linux. On GitHub, the **Windows** action builds it and tries it; to publish a version, change `APP_VERSION` and press **Run workflow** in **Actions → Windows**.

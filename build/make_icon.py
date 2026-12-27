@@ -1,4 +1,4 @@
-"""Draws icone.ico: three bars of a meter, the app's own mark."""
+"""Draws icon.ico: three bars of a meter, the app's own mark."""
 from pathlib import Path
 import sys
 from PIL import Image, ImageDraw
