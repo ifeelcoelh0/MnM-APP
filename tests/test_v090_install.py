@@ -173,7 +173,7 @@ class Button(AppCase):
     def test_press_downloads_closes_and_hands_over(self):
         release = Release(notes='', **published())
         ui = self.open_installed(mock.Mock(return_value=release))
-        self.assertEqual(ui.main_ui.update_button.cget('text'), 'Atualizar para 99.0.0')
+        self.assertEqual(ui.main_ui.update_button.cget('text'), 'Atualizar')
         self.assertTrue(ui.main_ui.update_button.winfo_manager())
         installer = self.d / 'i.exe'
         with mock.patch('ui.updating.messagebox') as box, mock.patch.object(updates, 'download', return_value=installer) as get:

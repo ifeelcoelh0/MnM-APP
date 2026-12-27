@@ -88,7 +88,7 @@ class MainWindow(tk.Frame):
 
     def show_update(self, updater):
         if updater.release:
-            set_text(self.update_button, updater.text if updater.busy else f'Atualizar para {updater.release.version}')
+            set_text(self.update_button, updater.text if updater.busy else 'Atualizar')
             if not self.update_button.winfo_manager():
                 self.update_button.pack(side='bottom', fill='x', padx=t.px(12), before=self.health)
         self.pages['definicoes'].show_update(updater)
@@ -713,7 +713,7 @@ class SettingsPage(Page):
         self.controls['overlay_locked'].show(app.prefs['overlay_locked'])
         mine = [a for a in app.catalog.of_class(app.my_class.get()) if a.status != 'removed']
         total = sum(a.status != 'removed' for a in app.catalog.abilities)
-        set_text(self.base_text, f'{len(mine)} de {app.my_class.get()}, {total} no total' if mine else f'{total} no total')
+        set_text(self.base_text, f'{len(mine)} de {app.my_class.get()}, {total} no total' if mine and app.my_class.get() else f'{total} no total')
 
     def update_view(self, _view):
         if self.details.winfo_manager():
