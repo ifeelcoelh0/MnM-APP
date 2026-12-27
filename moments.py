@@ -10,9 +10,9 @@ import re
 
 from engine import TIME_PREFIX, Moment, normalize_combat_text
 
-KINDS = {'miss': 'Falhou', 'absorb': 'Absorvido', 'fizzle': 'Lançamento falhado', 'resist': 'Resistido', 'immune': 'Imune', 'interrupt': 'Interrompido',
-         'cast': 'Lançado', 'effect_start': 'Efeito começou', 'effect_end': 'Efeito acabou',
-         'awaken': 'Acordou', 'death': 'Morte'}
+KINDS = {'miss': 'Missed', 'absorb': 'Absorbed', 'fizzle': 'Fizzled', 'resist': 'Resisted', 'immune': 'Immune',
+         'interrupt': 'Interrupted', 'cast': 'Cast', 'effect_start': 'Effect began', 'effect_end': 'Effect ended',
+         'awaken': 'Awoke', 'death': 'Death'}
 
 ENDS_WITH_MARK = re.compile(r'\b(?:slain|resists your) .*\w$', re.I)  # the game always ends these with '!'
 _ACTOR = r"(?P<actor>your|.+?['’]s)"

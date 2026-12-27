@@ -33,11 +33,11 @@ class ShippedBase(unittest.TestCase):
         raw = json.loads(SHIPPED_FILE.read_text(encoding='utf-8'))
         self.assertIn('BY-NC-SA', raw['sources'][raw['default_source']]['licence'])
         self.assertTrue(all(a.source in raw['sources'] for a in BASE.abilities))
-        self.assertTrue((SHIPPED_FILE.parent / 'LICENCA_DADOS.md').exists())
+        self.assertTrue((SHIPPED_FILE.parent / 'DATA_LICENCE.md').exists())
 
     def test_missing_or_damaged_base_only_warns(self):
         notices = []
-        empty = Catalog.load(notices=notices, shipped=Path('nao-existe.json'))
+        empty = Catalog.load(notices=notices, shipped=Path('missing.json'))
         self.assertEqual((empty.abilities, len(notices)), ([], 1))
         book = AbilityBook(catalog=empty)
         event = interpret_line("Grolm's Rend IV hits a bat for 9 points of damage.", party(), 1.0, book).events[0]
@@ -77,7 +77,7 @@ class ReadingWithTheBase(Folder):
     def test_three_strokes_are_not_a_known_rank_two(self):
         book = AbilityBook(catalog=BASE)
         book.observe('Dawnmere', 'Rending Cut II')
-        self.assertEqual(book.normalize('Dawnmere', 'Rending Cut IIT'), ('Rending Cut IIT', 'rank/nome incerto'))
+        self.assertEqual(book.normalize('Dawnmere', 'Rending Cut IIT'), ('Rending Cut IIT', 'uncertain rank or name'))
         book.observe('Dawnmere', 'Reave III')
         self.assertEqual(book.normalize('Dawnmere', 'Reave IIT')[0], 'Reave III')
 
@@ -109,7 +109,7 @@ class ReadingWithTheBase(Folder):
 
 class Import(Folder):
     def test_csv_with_messages_survives_a_restart_and_wins(self):
-        source = self.d / 'novas.csv'
+        source = self.d / 'novas.csv'  # with the column names of the Portuguese versions
         source.write_text('classe;habilidade;categoria;duracao_s;mensagem_inicio;mensagem_fim\n'
                           'Enchanter;Mesmerize;Mezz;45;{target} dorme profundamente.;{target} deixou de dormir.\n'
                           'Druida;Coisa;Buff;10;;\nBard;Nova Canção;Buff;10;;\nBard;Nova Cancao;Buff;1,5;;\n',
@@ -126,8 +126,13 @@ class Import(Folder):
 
     def test_wrong_file_is_explained(self):
         (self.d / 'x.csv').write_text('a,b\n1,2\n', encoding='utf-8')
-        with self.assertRaisesRegex(ValueError, 'classe'):
+        with self.assertRaisesRegex(ValueError, 'class'):
             read_import(self.d / 'x.csv')
+
+    def test_the_example_is_accepted(self):
+        accepted, refused = read_import(SHIPPED_FILE.with_name('import_example.csv'))
+        self.assertEqual(([(a.category, a.duration_s, a.breaks_on_damage) for a in accepted], refused),
+                         ([('mez', 30, True), ('debuff', 60, False)], []))
 
 
 class TwoWindows(Folder):
@@ -157,7 +162,7 @@ class TwoWindows(Folder):
         self.addCleanup(stats.close)
         self.assertEqual(stats.report(now=101)['totals']['Grolm']['damage'], 7)
         self.assertEqual(next(stats.iter_events()).window, '')
-        copy = sqlite3.connect(self.d / 'current.antes-0.9.sqlite3')
+        copy = sqlite3.connect(self.d / 'current.before-0.9.sqlite3')
         self.addCleanup(copy.close)
         self.assertEqual(copy.execute('PRAGMA user_version').fetchone()[0], 3)
 
@@ -393,9 +398,9 @@ class CompanionApp(AppCase):
         self.scan(PARTY, 'Grolm hits a cat for 1 points of damage.', at=now + 1)
         self.scan(PARTY, 'Grolm hits a cat for 1 points of damage.', 'Grolm hits a bat for 2 points of damage.', at=now + 2)
         self.assertEqual(self.ui.timers.active(now + 2)[0].reasons, [timers.MAY_HAVE_BROKEN])
-        self.ui.main_ui.show_page('combate')
+        self.ui.main_ui.show_page('combat')
         self.ui.render()
-        page = self.ui.main_ui.pages['combate']
+        page = self.ui.main_ui.pages['combat']
         self.assertEqual([row[1:3] for row in page.blocks['mez'][0]._data], [('a bat', 'Mesmerize')])
         self.assertEqual(page.blocks['resists']._shown, [('Exhaustion', '?', '1', '?')])
 

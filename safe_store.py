@@ -63,7 +63,7 @@ def set_aside(path: Path) -> Path:
     """Rename a damaged file so it can still be examined or repaired."""
     path = Path(path)
     stamp = datetime.now().strftime('%Y%m%d_%H%M%S_%f')
-    target = path.with_name(f'{path.stem}.danificado-{stamp}{path.suffix}')
+    target = path.with_name(f'{path.stem}.damaged-{stamp}{path.suffix}')
     _replace(path, target)
     return target
 
@@ -88,7 +88,7 @@ def read_json(path: Path, parse, notices: list[str] | None = None):
     try:
         return attempt(path)
     except OSError as exc:
-        notices.append(f'Não foi possível ler {path.name}: {exc}')
+        notices.append(f'{path.name} could not be read: {exc}')
         return None
     except ValueError:
         pass
@@ -99,11 +99,11 @@ def read_json(path: Path, parse, notices: list[str] | None = None):
     try:
         value = attempt(backup_path(path))
         shutil.copyfile(backup_path(path), path)
-        notices.append(f'{path.name} estava danificado. Foi reposta a última cópia boa; o original ficou em {kept}.')
+        notices.append(f'{path.name} was damaged. The last good copy was restored; the original was kept as {kept}.')
         return value
     except (OSError, ValueError):
-        notices.append(f'{path.name} estava danificado e não havia cópia boa. Foram usados valores iniciais; '
-                       f'o original ficou em {kept}.')
+        notices.append(f'{path.name} was damaged and there was no good copy. Default values were used; '
+                       f'the original was kept as {kept}.')
         return None
 
 

@@ -180,12 +180,12 @@ class ResilientApp(unittest.TestCase):
         self.root.after_cancel(self.ui.poll_job)
         self.ui.poll_job = None
         self.ui.poll()
-        self.assertIsNotNone(self.ui.poll_job, 'poll() deve agendar sempre a próxima execução')
+        self.assertIsNotNone(self.ui.poll_job, 'poll() must always schedule the next run')
 
     def test_failing_scan_does_not_stop_the_next_one(self):
         self.scan(A, B)
         self.tick()
-        with mock.patch.object(self.ui.reconciler, 'feed', side_effect=RuntimeError('falha')):
+        with mock.patch.object(self.ui.reconciler, 'feed', side_effect=RuntimeError('failure')):
             self.scan(A, B, X)
             self.tick()
         self.assertEqual(self.ui.error_count, 1)
@@ -197,7 +197,7 @@ class ResilientApp(unittest.TestCase):
         real = self.app.interpret_line
         def flaky(line, *args, **kw):
             if line == X and kw.get('abilities'):
-                raise ValueError('falha')
+                raise ValueError('failure')
             return real(line, *args, **kw)
         self.ui.config = self.ui.stats.config = CFG
         with mock.patch.object(self.app, 'interpret_line', flaky):
@@ -213,7 +213,7 @@ class ResilientApp(unittest.TestCase):
         with mock.patch.object(self.ui.stats, 'add_many', side_effect=sqlite3.OperationalError('locked')):
             self.ui.ingest_lines([X], 100)
             self.assertEqual(len(self.ui.unsaved_events), 1)
-            self.assertIn('por gravar', self.ui.capture_quality()[0])
+            self.assertIn('not saved', self.ui.capture_quality()[0])
         self.assertEqual(self.ui.stats.event_count, 0)
         self.tick()
         self.assertEqual((self.ui.stats.event_count, self.ui.unsaved_events), (1, []))
@@ -273,10 +273,10 @@ class ResilientApp(unittest.TestCase):
     def test_quiet_screen_is_not_reported_as_stale(self):
         self.ui.capturing = True
         self.ui.last_ocr_wall = 1.0
-        self.assertEqual(self.ui.capture_quality()[0], 'Dados desatualizados')
+        self.assertEqual(self.ui.capture_quality()[0], 'Data out of date')
         self.ui.msg_queue.put(('capture', False, 1.0, 0, 0, '', self.ui.generation))
         self.tick()
-        self.assertIn('A ler', self.ui.capture_quality()[0])
+        self.assertIn('Reading', self.ui.capture_quality()[0])
         self.ui.capturing = False
 
     def test_capture_recovers_with_a_new_handle(self):
@@ -288,7 +288,7 @@ class ResilientApp(unittest.TestCase):
             def __enter__(self): return self
             def __exit__(self, *a): return False
             def grab(self, region):
-                if len(opened) == 1: raise OSError('ecrã bloqueado')
+                if len(opened) == 1: raise OSError('locked screen')
                 stop.set()
                 return Shot
         frames = queue.Queue(maxsize=3)

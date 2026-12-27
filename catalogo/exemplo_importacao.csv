@@ -1,3 +1,0 @@
-classe;habilidade;categoria;nivel;duracao_s;quebra_com_dano;mensagem_inicio;mensagem_fim
-Enchanter;Nome do Mezz;Mezz;10;30;sim;{target} mensagem quando começa.;{target} mensagem quando acaba.
-Enchanter;Nome do Debuff;Debuff;4;60;;;

@@ -51,17 +51,17 @@ def inspect_archive(path: Path) -> ArchivedSession:
     """Stream archive events and resolve with its *saved* party, not today's one."""
     path = Path(path)
     stamp = path.stat().st_mtime if path.is_file() else 0
-    label = datetime.fromtimestamp(stamp).strftime('%d/%m/%Y %H:%M') if stamp else path.name
+    label = datetime.fromtimestamp(stamp).strftime('%d %b %Y %H:%M') if stamp else path.name
     if not path.is_file():
-        return ArchivedSession(path, label, 0, None, None, {}, error='Ficheiro não encontrado')
+        return ArchivedSession(path, label, 0, None, None, {}, error='File not found')
     try:
         config_file = path.with_suffix('.json')
         if not config_file.exists():
-            return ArchivedSession(path, label, 0, None, None, {}, error='Configuração da party em falta')
+            return ArchivedSession(path, label, 0, None, None, {}, error='Party configuration missing')
         try:  # strictly read-only: an archive is never repaired or renamed here
             config = PartyConfig.from_dict(json.loads(config_file.read_text(encoding='utf-8')))
         except ValueError:
-            return ArchivedSession(path, label, 0, None, None, {}, error='Configuração da party danificada')
+            return ArchivedSession(path, label, 0, None, None, {}, error='Party configuration damaged')
         owner_stats = PartyStats(config)  # no SQLite connection, only shared attribution logic
         totals = {member: {'damage': 0, 'healing': 0, 'incoming': 0} for member in config.members}
         conn = sqlite3.connect(f'{path.resolve().as_uri()}?mode=ro', uri=True)
@@ -69,7 +69,7 @@ def inspect_archive(path: Path) -> ArchivedSession:
         try:
             cols = {r['name'] for r in conn.execute('PRAGMA table_info(events)')}
             if not {'timestamp','source','kind','amount','ability','target'}.issubset(cols):
-                raise ValueError('Esquema de eventos inválido')
+                raise ValueError('Invalid event schema')
             defaults = {'school': "''", 'raw': "''", 'inferred_target': '0',
                         'source_raw': "''", 'target_raw': "''", 'confidence': "'confirmed'",
                         'normalized': "''", 'corrections': "''",
@@ -95,7 +95,7 @@ def inspect_archive(path: Path) -> ArchivedSession:
                 else:
                     missing += 1
             if first is not None:
-                label = datetime.fromtimestamp(first).strftime('%d/%m/%Y %H:%M')
+                label = datetime.fromtimestamp(first).strftime('%d %b %Y %H:%M')
             metrics = None
             if conn.execute("SELECT 1 FROM sqlite_master WHERE name='session_info'").fetchone():
                 found = conn.execute("SELECT value FROM session_info WHERE key='metrics'").fetchone()

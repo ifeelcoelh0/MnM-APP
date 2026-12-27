@@ -3,37 +3,37 @@
  "updated": "2026-12-27",
  "sources": {
   "gameswiki": {
-   "name": "The Games Wiki, páginas das classes de Monsters & Memories",
+   "name": "The Games Wiki, class pages of Monsters & Memories",
    "url": "https://thegameswiki.com/monsters-and-memories/wiki/",
    "licence": "CC BY-NC-SA 4.0",
    "retrieved": "2026-12-27"
   },
   "wiki": {
-   "name": "Monsters & Memories Wiki: citações curtas de mensagens e durações",
+   "name": "Monsters & Memories Wiki: short quotes of messages and durations",
    "url": "https://monstersandmemories.wiki",
-   "licence": "sem licença de reutilização; só citações curtas com ligação",
+   "licence": "no licence for reuse; only short quotes with a link",
    "retrieved": "2026-12-27"
   },
   "stories": {
-   "name": "Stories of M&M: duração isolada",
+   "name": "Stories of M&M: one isolated duration",
    "url": "https://storiesofmnm.com",
-   "licence": "sem licença indicada; só um facto isolado",
+   "licence": "no licence stated; only one isolated fact",
    "retrieved": "2026-12-27"
   },
   "mogstat": {
-   "name": "Mogstat: factos isolados sobre habilidades vistas no jogo",
+   "name": "Mogstat: isolated facts about abilities seen in the game",
    "url": "https://mogstat.com/classes/",
-   "licence": "sem licença indicada; só factos isolados",
+   "licence": "no licence stated; only isolated facts",
    "retrieved": "2026-12-27"
   },
   "forum": {
-   "name": "Fórum de Monsters & Memories: menção de um participante",
+   "name": "Monsters & Memories forum: mentioned by a participant",
    "url": "https://forum.monstersandmemories.com/d/229-cleric-deep-dive-discussion/44",
-   "licence": "sem licença indicada; só um facto isolado",
+   "licence": "no licence stated; only one isolated fact",
    "retrieved": "2026-12-27"
   },
   "observed": {
-   "name": "Lido nos dados do utilizador, classe por confirmar",
+   "name": "Read in the user's own data, class not confirmed",
    "url": "",
    "licence": "",
    "retrieved": "2026-10"

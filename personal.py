@@ -37,10 +37,10 @@ class PersonalStats:
 
     def _tables(self, e, pet):
         if e.kind == 'incoming':
-            return [(self.taken, e.source or 'Desconhecido')]
+            return [(self.taken, e.source or 'Unknown')]
         if e.kind == 'healing':
-            return [(self.heal_ability, e.ability or 'Cura'), (self.heal_target, e.target or 'Desconhecido')]
-        ability = e.ability or 'Ataque'
+            return [(self.heal_ability, e.ability or 'Heal'), (self.heal_target, e.target or 'Unknown')]
+        ability = e.ability or 'Attack'
         return [(self.damage, f'{pet}: {ability}' if pet else ability)]
 
     def correct(self, e, owner: str, pet: str | None, amount: int):
@@ -59,9 +59,9 @@ class PersonalStats:
             return
         self.counts[m.kind] += 1
         if m.kind == 'miss':
-            self.misses[m.ability or 'Ataque'] += 1
+            self.misses[m.ability or 'Attack'] += 1
         elif m.kind == 'interrupt':
-            self.interrupts[m.ability or 'Habilidade'] += 1
+            self.interrupts[m.ability or 'Ability'] += 1
         elif m.kind == 'resist':
             self.last_resist = m
 

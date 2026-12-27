@@ -17,7 +17,7 @@ SetCompressor /SOLID lzma
 BrandingText "M&&M Companion ${VERSION}"
 VIProductVersion "${VERSION4}"
 VIAddVersionKey "ProductName" "${NAME}"
-VIAddVersionKey "FileDescription" "Instalador de ${NAME}"
+VIAddVersionKey "FileDescription" "${NAME} setup"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "LegalCopyright" ""
@@ -26,19 +26,19 @@ Var Update
 Var New
 Var Old
 
-!define MUI_ICON "${STAGE}\app\icone.ico"
-!define MUI_UNICON "${STAGE}\app\icone.ico"
+!define MUI_ICON "${STAGE}\app\icon.ico"
+!define MUI_UNICON "${STAGE}\app\icon.ico"
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipOnUpdate
-!define MUI_FINISHPAGE_TITLE "Instalação concluída"
-!define MUI_FINISHPAGE_TEXT "Abre a app pelo ícone no ambiente de trabalho ou no menu Iniciar."
+!define MUI_FINISHPAGE_TITLE "Installation complete"
+!define MUI_FINISHPAGE_TEXT "Open the app from its icon on the desktop or in the Start menu."
 !define MUI_FINISHPAGE_RUN
-!define MUI_FINISHPAGE_RUN_TEXT "Abrir agora"
+!define MUI_FINISHPAGE_RUN_TEXT "Open now"
 !define MUI_FINISHPAGE_RUN_FUNCTION OpenApp
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
-!insertmacro MUI_LANGUAGE "Portuguese"
+!insertmacro MUI_LANGUAGE "English"
 
 Function OpenApp
   SetOutPath "$INSTDIR"
@@ -54,8 +54,8 @@ FunctionEnd
 Function .onInit
   ; Always here: the folder is replaced whole, so it must hold nothing else.
   StrCpy $INSTDIR "$LOCALAPPDATA\Programs\${FOLDER}"
-  StrCpy $New "$LOCALAPPDATA\Programs\${FOLDER}.nova"
-  StrCpy $Old "$LOCALAPPDATA\Programs\${FOLDER}.anterior"
+  StrCpy $New "$LOCALAPPDATA\Programs\${FOLDER}.new"
+  StrCpy $Old "$LOCALAPPDATA\Programs\${FOLDER}.old"
   StrCpy $Update 0
   ${GetParameters} $R0
   ClearErrors
@@ -66,6 +66,7 @@ Function .onInit
   ${EndIf}
 FunctionEnd
 
+; The name of the mutex must not change: it is how an open older version is found.
 !macro IsOpen result
   System::Call 'kernel32::OpenMutexW(i 0x100000, i 0, w "MnMCompanionAberta") p .r0'
   ${If} $0 P<> 0
@@ -77,7 +78,7 @@ FunctionEnd
 !macroend
 
 Section
-  DetailPrint "A preparar..."
+  DetailPrint "Preparing..."
   SetOutPath "$TEMP"
   ; A previous attempt may have stopped halfway.
   ${IfNot} ${FileExists} "$INSTDIR\${EXE}"
@@ -89,11 +90,11 @@ Section
   ClearErrors
   SetOutPath "$New"
   File /r "${STAGE}\*"
-  WriteUninstaller "$New\Desinstalar.exe"
+  WriteUninstaller "$New\Uninstall.exe"
   SetOutPath "$TEMP"
   ${If} ${Errors}
     RMDir /r "$New"
-    MessageBox MB_ICONSTOP "Não foi possível copiar os ficheiros. Confirma o espaço em disco.$\r$\nNada foi alterado." /SD IDOK
+    MessageBox MB_ICONSTOP "The files could not be copied. Check the disk space.$\r$\nNothing was changed." /SD IDOK
     Goto failed
   ${EndIf}
 
@@ -120,7 +121,7 @@ Section
     Sleep 500
     Goto swap
   ${EndIf}
-  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Fecha a ${NAME} para continuar a instalação." /SD IDCANCEL IDCANCEL giveup
+  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Close ${NAME} to continue the installation." /SD IDCANCEL IDCANCEL giveup
   StrCpy $1 0
   Goto swap
   giveup:
@@ -129,6 +130,9 @@ Section
 
   swapped:
   RMDir /r "$Old"
+  ; Left by an interrupted installation of 0.9.0-beta5.
+  RMDir /r "$LOCALAPPDATA\Programs\${FOLDER}.nova"
+  RMDir /r "$LOCALAPPDATA\Programs\${FOLDER}.anterior"
   ${If} $Update == 0
     CreateShortcut "$DESKTOP\${FOLDER}.lnk" "$INSTDIR\${EXE}"
   ${EndIf}
@@ -137,8 +141,8 @@ Section
   WriteRegStr HKCU "${KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${KEY}" "DisplayIcon" "$INSTDIR\${EXE}"
   WriteRegStr HKCU "${KEY}" "InstallLocation" "$INSTDIR"
-  WriteRegStr HKCU "${KEY}" "UninstallString" '"$INSTDIR\Desinstalar.exe"'
-  WriteRegStr HKCU "${KEY}" "QuietUninstallString" '"$INSTDIR\Desinstalar.exe" /S'
+  WriteRegStr HKCU "${KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
+  WriteRegStr HKCU "${KEY}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
   WriteRegDWORD HKCU "${KEY}" "EstimatedSize" ${SIZE_KB}
   WriteRegDWORD HKCU "${KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${KEY}" "NoRepair" 1
@@ -154,7 +158,7 @@ Section
     Call OpenApp  ; the version that was there, which explains what happened
     Quit
   ${EndIf}
-  Abort "A instalação não ficou concluída."
+  Abort "The installation was not completed."
   done:
 SectionEnd
 
@@ -165,8 +169,8 @@ FunctionEnd
 Section "Uninstall"
   !insertmacro IsOpen $2
   ${If} $2 == 1
-    MessageBox MB_ICONEXCLAMATION "Fecha primeiro a ${NAME}." /SD IDOK
-    Abort "A app está aberta."
+    MessageBox MB_ICONEXCLAMATION "Close ${NAME} first." /SD IDOK
+    Abort "The app is open."
   ${EndIf}
   SetOutPath "$TEMP"
   RMDir /r "$INSTDIR"
@@ -174,5 +178,5 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\${FOLDER}.lnk"
   DeleteRegKey HKCU "${KEY}"
   RMDir /r "$LOCALAPPDATA\${FOLDER}\updates"
-  MessageBox MB_ICONINFORMATION "App removida. O histórico e as definições ficaram em:$\r$\n$LOCALAPPDATA\${FOLDER}\data" /SD IDOK
+  MessageBox MB_ICONINFORMATION "App removed. Your history and settings are still in:$\r$\n$LOCALAPPDATA\${FOLDER}\data" /SD IDOK
 SectionEnd

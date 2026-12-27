@@ -1,6 +1,6 @@
 """Finds, downloads and starts a new version. No interface here.
 
-`atualizacoes.json` says where the published `latest.json` is. That file has
+`updates.json` says where the published `latest.json` is. That file has
 the version, the installer's address, its size and its SHA-256. The installer
 only runs when the download matches them exactly.
 """
@@ -20,8 +20,9 @@ from urllib.request import Request, urlopen
 from places import HERE
 
 log = logging.getLogger('mnm')
-SOURCE_FILE = HERE / 'atualizacoes.json'
-INSTALLER = 'MnM_Companion_Instalador.exe'
+SOURCE_FILE = HERE / 'updates.json'
+INSTALLER = 'MnM_Companion_Setup.exe'
+LEFT_BY_BETA5 = 'MnM_Companion_Instalador.exe'  # the name it downloaded under
 MAX_INSTALLER = 500_000_000
 STAGES = {'dev': 0, 'alpha': 1, 'beta': 2, 'rc': 3, '': 4}
 
@@ -43,7 +44,7 @@ def version_key(text: str) -> tuple:
     """0.9.0-beta4 < 0.9.0-beta10 < 0.9.0-rc1 < 0.9.0"""
     m = re.fullmatch(r'v?(\d+)\.(\d+)\.(\d+)(?:-(dev|alpha|beta|rc)(\d+))?', text)
     if not m:
-        raise ValueError(f'versão inválida: {text!r}')
+        raise ValueError(f'invalid version: {text!r}')
     return tuple(map(int, m.group(1, 2, 3))), STAGES[m[4] or ''], int(m[5] or 0)
 
 
@@ -71,7 +72,7 @@ def _open(url: str, timeout: float):
     answer = urlopen(Request(url, headers={'User-Agent': 'MnM-Companion'}), timeout=timeout, context=context)
     if not _secure(answer.url):
         answer.close()
-        raise UpdateError('O endereço das atualizações não é seguro.')
+        raise UpdateError('The address of the updates is not secure.')
     return answer
 
 
@@ -83,9 +84,9 @@ def parse_release(raw: bytes) -> Release:
         fine = (_secure(release.url) and type(release.size) is int and 0 < release.size <= MAX_INSTALLER
                 and re.fullmatch('[0-9a-f]{64}', release.sha256))
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
-        raise UpdateError('A informação da versão nova não se percebe.') from exc
+        raise UpdateError('The information about the new version cannot be understood.') from exc
     if not fine:
-        raise UpdateError('A informação da versão nova não é válida.')
+        raise UpdateError('The information about the new version is not valid.')
     return release
 
 
@@ -95,8 +96,8 @@ def check(current: str, url: str, opener=_open) -> Release | None:
         with opener(url, 15) as answer:
             release = parse_release(answer.read(100_000))
     except OSError as exc:  # includes no network and HTTP errors
-        log.warning('Procurar atualizações: %s', exc)
-        raise UpdateError('Não foi possível procurar atualizações. Confirma a ligação à internet.') from exc
+        log.warning('Looking for updates: %s', exc)
+        raise UpdateError('Could not look for updates. Check the internet connection.') from exc
     return release if version_key(release.version) > version_key(current) else None
 
 
@@ -115,11 +116,11 @@ def download(release: Release, folder: Path, progress=lambda fraction: None, ope
                 f.write(block)
                 progress(done / release.size)
         if done != release.size or digest.hexdigest() != release.sha256:
-            raise UpdateError('A transferência não chegou completa ou foi alterada. Nada foi instalado.')
+            raise UpdateError('The download is incomplete or was changed. Nothing was installed.')
         os.replace(partial, target)
     except OSError as exc:
-        log.warning('Descarregar atualização: %s', exc)
-        raise UpdateError('A transferência falhou. Nada foi instalado; tenta de novo.') from exc
+        log.warning('Downloading the update: %s', exc)
+        raise UpdateError('The download failed. Nothing was installed; try again.') from exc
     finally:
         partial.unlink(missing_ok=True)
     return target
@@ -131,17 +132,22 @@ def start_installer(installer: Path):
     subprocess.Popen([str(installer), '/UPDATE'], cwd=installer.parent, creationflags=flags, close_fds=True)
 
 
+# Its name must stay: beta5 writes it and the version it installs reads it.
+PENDING = 'pendente.txt'
+
+
 def expect(folder: Path, version: str):
-    (folder / 'pendente.txt').write_text(version, 'utf-8')
+    (folder / PENDING).write_text(version, 'utf-8')
 
 
 def result(folder: Path, current: str) -> str:
     """After an update: 'done', 'failed' or ''. Asked once, then forgotten."""
-    wanted, note = '', folder / 'pendente.txt'
+    wanted, note = '', folder / PENDING
     try:
         wanted = note.read_text('utf-8').strip()
         note.unlink()
-        (folder / INSTALLER).unlink(missing_ok=True)
+        for name in (INSTALLER, LEFT_BY_BETA5):
+            (folder / name).unlink(missing_ok=True)
     except FileNotFoundError:
         return ''
     except OSError:  # the installer may still be closing; the next update replaces it

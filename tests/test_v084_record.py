@@ -47,7 +47,7 @@ class Rotation(Folder):
 
     def test_failed_archive_leaves_no_files(self):
         st = self.stats()
-        with mock.patch('session_lifecycle.os.replace', side_effect=OSError('cheio')):
+        with mock.patch('session_lifecycle.os.replace', side_effect=OSError('full')):
             with self.assertRaises(OSError):
                 archive_and_rotate(st, CFG, self.d)
         self.assertEqual(list((self.d / 'sessions').iterdir()), [])
@@ -109,10 +109,10 @@ class AppRecord(AppCase):
         self.assertIsNone(ui.stats.get_info('metrics'))
         record = inspect_archive(enumerate_archives(self.d / 'sessions')[0])
         self.assertEqual((record.metrics['ocr_calls'], record.metrics['dropped_frames']), (4, 4))
-        ui.main_ui.show_page('sessoes')
-        page = ui.main_ui.pages['sessoes']
+        ui.main_ui.show_page('sessions')
+        page = ui.main_ui.pages['sessions']
         page.select(page.items[0])
-        self.assertIn('Capturas descartadas 4', ui.main_ui.pages['sessoes'].summary.get())
+        self.assertIn('Captures dropped 4', ui.main_ui.pages['sessions'].summary.get())
 
     def test_late_member_recovered_once_even_if_still_on_screen(self):
         for answer, damage in ((True, 50), (False, 0)):

@@ -15,12 +15,12 @@ ORDER = {'mez': 0, 'debuff': 1, 'buff': 2}
 WARN_S = {'mez': 5, 'debuff': 10, 'buff': 120}
 KEEP_EXPIRED_S = 3
 FORGET_UNKNOWN_S = 600  # unknown duration and no end seen
-SHARED_MESSAGE = 'várias habilidades mostram a mesma mensagem'
-SAME_NAME = 'pode haver outro alvo com o mesmo nome'
-MAY_HAVE_BROKEN = 'pode ter quebrado com dano'
-READING_GAP = 'a leitura parou durante o efeito'
-MAY_HAVE_DIED = 'morreu um alvo com este nome'
-STARTED_BY_HAND = 'iniciado à mão'
+SHARED_MESSAGE = 'several abilities show the same message'
+SAME_NAME = 'there may be another target with the same name'
+MAY_HAVE_BROKEN = 'may have been broken by damage'
+READING_GAP = 'the reading stopped during the effect'
+MAY_HAVE_DIED = 'a target with this name died'
+STARTED_BY_HAND = 'started by hand'
 _COMMON_NAME = re.compile(r'(?:an?|the)\s', re.I)
 
 

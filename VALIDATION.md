@@ -1,0 +1,154 @@
+# Validation of v0.9.0-beta6
+
+The reading is the same as in beta5; the overlay, the language and the session buttons are new. **It was not tried with the game.**
+
+- Automatic tests on Linux and on Windows, including settings, sessions and ability files saved by the Portuguese versions.
+- On a clean Windows from GitHub, with a pretend game in full window behind the overlay: the published beta5 updates to this version and keeps its settings; the bar can be clicked and dragged, the body lets clicks through, the game keeps the keyboard, and ending a session from the bar saves it.
+
+---
+
+# Validation of v0.9.0-beta5
+
+Only installing and updating changed. The automatic tests run on Linux and on Windows with every change, and the installer is tried on a clean Windows from GitHub: install, bring the history, open, read a line with the included Tesseract, update and uninstall. Once published, an old version updates itself with the button and the real download. **It was not tried with the game.**
+
+---
+
+# Validation of v0.9.0-beta4
+
+200/200 tests on Linux. Not run on Windows or in the game. The measurements of beta3, below, still apply.
+
+- Record of the first real session: the same 213 and 226 results as beta3.
+- Full app with split messages, 2 sequences with a moving background: exact totals.
+
+---
+
+# Validation of v0.9.0-beta3
+
+194/194 automatic tests passed on Linux. **Beta3 was not run on a real Windows or in the game.** The app was also opened with the Windows Python and Tesseract on Wine, which imitates Windows on Linux.
+
+## With the record of the first real session
+
+The last 500 readings exported by beta2, counted again with the rules of beta3. The text is what beta2 read, so this measures the counting and not the reading.
+
+| | beta2 | beta3 |
+| --- | ---: | ---: |
+| Results in the party window | 131 | 213 |
+| Results in the personal window | 228 | 226 |
+| Wrong corrections of an amount | 1 | 0 |
+
+The 82 extra ones are messages split into two lines. The 2 fewer are attacks that beta2 counted twice.
+
+## Load
+
+Full app for 34 seconds, two windows with a stone background, on the same 4-core machine.
+
+| Processor time | beta2 | beta3 |
+| --- | ---: | ---: |
+| Reading, still background | 38.8 s | 13.7 s |
+| Reading, moving background | 39.2 s | 12.3 s |
+| Mean reading | 456 to 569 ms | 98 to 111 ms |
+
+## Accuracy
+
+- Simulated readings, 8 difficult looks with 3 sequences each: 1,681 of 1,689 results right, 6 with a wrong amount, 2 lost, none repeated.
+- Stone background, the same 6 sequences in both versions: 415 of 422 right in beta2, 416 in beta3.
+- Full app, 5 sequences: 4 exact; in the other, an attack of 113 became 115.
+- On Wine, with a font without smoothing, 2 of 48 attacks were not counted: Tesseract read `15?` instead of 157. The app does not guess digits.
+
+## Overlay
+
+The black panel was not reproduced on Wine. The cause was confirmed there: in beta2 the styles were on the inner window of each panel; in beta3 they are only on the outer one, the content appears and clicks go through. It was later confirmed on the user's Windows, with beta5.
+
+---
+
+# Validation of v0.9.0-beta2
+
+Done on Linux, with invented text. **Nothing was run on Windows or in Monsters & Memories.** 178/178 tests passed.
+
+## Repeated reading against reading only the new lines
+
+602 results per column: two simulated fights, each in four difficult looks. "Stone background" uses the texture of the game's menus.
+
+| Right results | beta1, only new lines | beta1, always everything | beta2 |
+| --- | ---: | ---: | ---: |
+| Stone background, font 13 | 143 of 149 | 143 of 149 | 148 of 149 |
+| Plain background, font 12 | 140 of 149 | 139 of 149 | 149 of 149 |
+| Very small serif font | 126 of 152 | 124 of 152 | 149 of 152 |
+| Small blurred font | 109 of 152 | 117 of 152 | 132 of 152 |
+| **Total** | **518 (86%)** | **523 (87%)** | **578 (96%)** |
+| Wrong amounts | 11 | 11 | 3 |
+
+Mean time per image, over the four looks: 182 ms, 287 ms and 222 ms.
+
+Full app, two windows with a stone background: beta1 read 2,500 too much damage for one player; beta2 read 16,843 of 16,843, with 2 amounts corrected and 0 captures dropped.
+
+With a textured background the lines cannot be separated, and the whole image is always read.
+
+---
+
+# Validation of v0.9.0-beta1
+
+Everything below was done on Linux, with a virtual screen. **Nothing was run on Windows or in Monsters & Memories.** What only exists on Windows was still to be tried: clicks through the overlay, global shortcuts, sounds, screen scale and recognising the game in front.
+
+## Tests
+
+- 170/170 tests passed with Python 3.12: the 160 of dev2, adapted to the new pages, and 10 new ones (`test_v090_interface.py`).
+- The four pages and the Combat page of the 18 classes were opened in two window sizes, confirming that the window always finishes redrawing.
+- A session saved with 0.8.4-rc1 opened with the same totals.
+
+## Two windows, end to end
+
+25 seconds of combat in two windows with scrolling text, real MSS and Tesseract, interface and overlay open. Invented sentences, clean text.
+
+- Damage read: 16,843 of 16,843, for the three players. Healing: 442 of 442. Misses, mez and resist all read.
+- 0 captures dropped. The window never froze for more than 18 ms.
+
+## Performance of the interface
+
+Session with 50,000 results and the overlay open, on the same machine.
+
+| | 0.9.0-dev2 | 0.9.0-beta1 |
+| --- | ---: | ---: |
+| Two new lines until they are on screen | 4.8 ms | 4.0 ms |
+| Refresh with nothing new | 3.2 ms | 0.2 ms |
+| Idle processor, with overlay | 3.5% of a core | 3.3% of a core |
+| Opening the app | 0.7 s | 0.8 s |
+
+Beta1 shows more at the same time: three panels and the tables of Combat.
+
+---
+
+# Validation of the base, v0.9.0-dev2
+
+### Tests
+
+- **160/160 tests passed** on Linux, Python 3.12, with a virtual screen: 125 of 0.8.4-rc1 and 35 new ones (`test_v090_companion.py`).
+- Five earlier tests were adjusted: the internal message now says which window it came from, and there are a new page and a new data file. They check the same as before.
+
+### Two windows, end to end
+
+The full app captured two windows with scrolling text at the same time, with real MSS and Tesseract 5.3.4, on a 4-core computer. Part of the user's attacks appeared in both windows. Each trial has 20 seconds of combat; the sequence is the same before and after.
+
+| Pace | Attacks read | Damage read | Median delay personal / party | Processor in 31 s | Captures dropped |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2 lines/s, whole image | 32 of 32 | 29,710 of 29,710 | 0.38 s / 0.38 s | 16.1 s | 0 |
+| 2 lines/s, only new lines | 32 of 32 | 29,710 of 29,710 | 0.16 s / 0.19 s | 7.0 s | 0 |
+| 5 lines/s, whole image | 86 of 86 | 76,294 of 76,294 | 0.91 s / 0.57 s | 39.1 s | 6 |
+| 5 lines/s, only new lines | 86 of 86 | 76,294 of 76,294 | 0.16 s / 0.18 s | 15.0 s | 0 |
+
+Attacks repeated in the other window did not count twice. Mezzes, resists and misses were all read.
+
+Direct comparison of the two ways of reading, in 9 combinations of font size and background (1,512 lines): reading only the new lines was never less accurate. It took less than half the time with a plain background and the same with a noisy one, where the whole image is read.
+
+The text is clean, with sentences **invented or taken from public examples**. It proves the reading of the two windows, not the accuracy in the game.
+
+### Problem found and fixed
+
+With the normal settings of Tesseract, two simultaneous readings all failed after 8 seconds. With one thread per reading, they take about 0.32 s each, the same as a single reading.
+
+### To be confirmed
+
+- Real formats of the messages of the personal window.
+- Whether the "Detriment Other" filters also show the user's own abilities (if they do, they are already ignored) and in which filter party pets appear.
+- Whether the background of the game's windows is opaque. With a transparent one, the performance gain is lost and accuracy drops.
+- Delay and processor use on the user's computer.

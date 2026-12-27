@@ -54,7 +54,7 @@ class PlayerHistory(Folder):
         after = PartyConfig('Tu', ['Grolm'], {}, {})
         st.config = after
         self.check_past(st)
-        rows = ranking(st.report(110), after.members, 'Dano total')
+        rows = ranking(st.report(110), after.members, 'Total damage')
         self.assertEqual(rows[0], ('Gralm', 47, False))
         # Gone from the 60 s view once inactive, still in the totals.
         self.assertNotIn('Gralm', [r[0] for r in ranking(st.report(500), after.members, 'DPS 60s')])
@@ -115,7 +115,7 @@ class Migration(Folder):
         self.assertEqual({e.attribution for e in st.iter_events()}, {'migrated'})
         self.assertEqual([e.raw for e in st.iter_events()], LINES)
         st.close()
-        copy = sqlite3.connect(self.d / 'current.antes-0.8.4.sqlite3')
+        copy = sqlite3.connect(self.d / 'current.before-0.8.4.sqlite3')
         self.assertEqual(copy.execute('SELECT COUNT(*) FROM events').fetchone()[0], 5)
         self.assertNotIn('owner', [r[1] for r in copy.execute('PRAGMA table_info(events)')])
         copy.close()
@@ -158,6 +158,19 @@ class Migration(Folder):
             PartyStats(FULL, self.d / 'x.sqlite3')
 
 
+class PortugueseSessions(Folder):
+    def test_a_player_without_a_name_keeps_the_results(self):
+        db = self.d / 'e.sqlite3'
+        old = PartyStats(PartyConfig('Tu', [], {}, {}), db)
+        old.add_many([Event(100, 'Tu', 'damage', 7, 'Hit', 'bat', raw='x'), Event(101, '', 'incoming', 2, '', '', owner='Desconhecido')])
+        old.close()
+        PartyConfig('Tu', [], {}, {}).save(self.d / 'config.json')
+        st = PartyStats(PartyConfig.load(self.d / 'config.json'), db)
+        self.addCleanup(st.close)
+        totals = st.report(110)['totals']
+        self.assertEqual((totals['Tu']['damage'], totals['Unknown']['incoming']), (7, 2))
+
+
 class SafeFiles(Folder):
     def test_damaged_file_restores_last_good_copy_and_keeps_original(self):
         path = self.d / 'config.json'
@@ -169,19 +182,19 @@ class SafeFiles(Folder):
                 notices = []
                 self.assertEqual(PartyConfig.load(path, notices).players, FULL.players)
                 self.assertEqual(len(notices), 1)
-                self.assertTrue(any(p.read_bytes() == damage for p in self.d.glob('config.danificado-*')))
+                self.assertTrue(any(p.read_bytes() == damage for p in self.d.glob('config.damaged-*')))
                 self.assertEqual(json.loads(path.read_bytes())['players'], FULL.players)
 
     def test_no_copy_means_neutral_party_never_example_names(self):
         path = self.d / 'config.json'
         path.write_text('lixo')
         self.assertEqual(PartyConfig.load(path).to_dict(),
-                         dict(player_name='Tu', players=[], pets={}, aliases={}))
+                         dict(player_name='You', players=[], pets={}, aliases={}))
 
     def test_failed_write_leaves_previous_file(self):
         path = self.d / 'a.json'
         write_json(path, {'v': 1})
-        with mock.patch('safe_store.os.fsync', side_effect=OSError('disco cheio')):
+        with mock.patch('safe_store.os.fsync', side_effect=OSError('disk full')):
             with self.assertRaises(OSError):
                 write_json(path, {'v': 2})
         self.assertEqual(read_json(path, dict), {'v': 1})
@@ -219,10 +232,10 @@ class AppFlow(AppCase):
         self.party(ui)
         ui.remove_party_player('Gralm')
         self.assertEqual(ui.config.players, ['Grolm'])
-        ui.mode.set('Dano total')
-        self.assertIn(('Gralm (saiu)', '47'), [row[:2] for row in ui.view.ranking])
-        ui.main_ui.show_page('sessoes')
-        self.assertIn(('   Skeleton (pet)', '7'), [row[:2] for row in ui.main_ui.pages['sessoes'].totals._shown])
+        ui.mode.set('Total damage')
+        self.assertIn(('Gralm (left)', '47'), [row[:2] for row in ui.view.ranking])
+        ui.main_ui.show_page('sessions')
+        self.assertIn(('   Skeleton (pet)', '7'), [row[:2] for row in ui.main_ui.pages['sessions'].totals._shown])
         ui.show_overlay()
         ui.root.update()
         target = self.d / 'e.csv'
@@ -258,7 +271,7 @@ class AppFlow(AppCase):
         self.box.askyesno.return_value = True
         ui.correct_history()
         self.assertEqual(ui.stats.report(110)['totals']['Grolm']['damage'], 12)
-        self.assertTrue((self.d / 'current.antes-da-correcao.sqlite3').exists())
+        self.assertTrue((self.d / 'current.before-correction.sqlite3').exists())
 
     def test_every_state_file_damaged_still_opens_with_a_notice(self):
         for damage in ('[]', 'lixo', 'null', '5', '{"players": 5, "completed_pauses": 5}'):
@@ -282,12 +295,12 @@ class AppFlow(AppCase):
         ui = self.open()
         self.assertGreater(ui.stats.event_count, 500)
         self.assertEqual(ui.stats.report(110)['totals']['Gralm']['damage'], 47)
-        self.assertEqual(len(list(self.d.glob('current.danificado-*'))), 1)
+        self.assertEqual(len(list(self.d.glob('current.damaged-*'))), 1)
         ui.close()
         db.write_bytes(b'lixo' * 500)
         ui = self.open()
         self.assertEqual(ui.stats.event_count, 0)
-        self.assertIn('0 eventos', ui.notices[0])
+        self.assertIn('0 events', ui.notices[0])
 
     def test_lost_clock_does_not_count_closed_hours(self):
         ui = self.open()
@@ -300,10 +313,10 @@ class AppFlow(AppCase):
 
     def test_region_returns_with_the_original_resolution(self):
         region = {'left': 1, 'top': 2, 'width': 300, 'height': 200}
-        write_json(self.d / 'ui.json', {'region': region, 'screen': [1, 1], 'opacity': 'x', 'mode': 'Dano total'})
+        write_json(self.d / 'ui.json', {'region': region, 'screen': [1, 1], 'opacity': 'x', 'mode': 'Total damage'})
         ui = self.open()
         self.assertIsNone(ui.region)
-        self.assertEqual((ui.mode.get(), ui.opacity.get()), ('Dano total', 0.89))
+        self.assertEqual((ui.mode.get(), ui.opacity.get()), ('Total damage', 0.89))
         ui.close()
         saved = json.loads((self.d / 'ui.json').read_text())
         self.assertEqual((saved['region'], saved['screen']), (region, [1, 1]))

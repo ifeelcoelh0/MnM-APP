@@ -25,8 +25,8 @@ class ContextualInterpretation(unittest.TestCase):
         self.assertEqual(e.source_raw,'Gralm')
         self.assertEqual(e.raw,s)
         self.assertEqual(e.confidence,'corrected')
-        self.assertIn('identidade do autor',e.corrections)
-        self.assertIn('gramática',e.corrections)
+        self.assertIn('identity of the author',e.corrections)
+        self.assertIn('grammar',e.corrections)
 
     def test_grammar_generalizes_without_specific_word_mapping(self):
         for s in [
@@ -130,7 +130,7 @@ class PersistenceAndAttribution(unittest.TestCase):
             self.assertEqual(values[0].source_raw,'Gralm')
             self.assertEqual(values[0].raw,s)
             self.assertEqual(values[0].confidence,'corrected')
-            self.assertIn('gramática',values[0].corrections)
+            self.assertIn('grammar',values[0].corrections)
             self.assertEqual(recovered.attribute_event(values[0])[0],'Grolm')
             self.assertEqual(recovered.attribute_event(values[1])[0],'Grolm')
             recovered.close()

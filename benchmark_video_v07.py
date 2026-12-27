@@ -22,7 +22,7 @@ def replay(video, duration=12, step=0.5):
         if not ok: break
         frames.append((seconds,Image.fromarray(cv2.cvtColor(img,cv2.COLOR_BGR2RGB))))
     cap.release()
-    config=PartyConfig('Tu',['Skelo','Vanna'],{'Ropoptil':'Skelo'})
+    config=PartyConfig('You',['Skelo','Vanna'],{'Ropoptil':'Skelo'})
     for incremental in (False,True):
         reader=OCRReader(profile=PROFILES[1],detect_unchanged=False,incremental=incremental)
         recon=Reconciler()

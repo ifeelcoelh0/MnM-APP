@@ -1,6 +1,6 @@
-"""Mede OCR de uma captura de combat log. Não usa qualquer ficheiro do jogo.
+"""Measures the reading of a combat log screenshot. Uses no file of the game.
 
-Exemplo: py -3.12 benchmark_ocr.py C:\\Users\\...\\combatlog.png
+Example: py -3.12 benchmark_ocr.py C:\\Users\\...\\combatlog.png
 """
 from __future__ import annotations
 from pathlib import Path
@@ -12,16 +12,16 @@ from engine import PartyConfig, parse_line
 
 def main():
     if len(sys.argv) < 2:
-        print('Uso: py -3.12 benchmark_ocr.py caminho_da_imagem.png')
+        print('Usage: py -3.12 benchmark_ocr.py path_of_the_image.png')
         return 2
     path = Path(sys.argv[1])
     if not path.exists():
-        print('Imagem não encontrada:', path)
+        print('Image not found:', path)
         return 2
     img = Image.open(path).convert('RGB')
     exe = r'C:\Program Files\Tesseract-OCR\tesseract.exe' if sys.platform == 'win32' else ''
-    config = PartyConfig(player_name='Tu',players=[],pets={})
-    print(f'Imagem: {path} ({img.width}x{img.height})')
+    config = PartyConfig(player_name='You',players=[],pets={})
+    print(f'Image: {path} ({img.width}x{img.height})')
     for profile in PROFILES:
         reader = OCRReader(exe, profile, detect_unchanged=False)
         result = reader.scan(img)
@@ -30,7 +30,7 @@ def main():
         incoming = sum(e.amount for e in events if e.kind == 'incoming')
         print(f'{profile}: prep={result.preparation_ms:.1f}ms, '
               f'Tesseract={result.tesseract_ms:.1f}ms, '
-              f'eventos={len(events)}, dano={outgoing}, recebido={incoming}')
+              f'events={len(events)}, damage={outgoing}, taken={incoming}')
     return 0
 
 if __name__=='__main__':

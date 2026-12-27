@@ -75,7 +75,7 @@ def repair_damage_grammar(s: str) -> tuple[str, list[str]]:
         parts = [m['amount'], points, 'of', m['school'] or '', 'damage']
         fixed = 'for ' + ' '.join(x for x in parts if x).replace('  ', ' ')
         if fixed.casefold() != m.group(0).casefold():
-            fixes.append('gramática de dano')
+            fixes.append('damage grammar')
         return fixed
     return _DAMAGE_TAIL.sub(replace, s), fixes
 
@@ -186,23 +186,23 @@ class AbilityBook:
     def normalize(self, actor: str, ability: str) -> tuple[str, str]:
         ability = ability.strip()
         if not actor or not ability:
-            return ability, 'sem catálogo'
+            return ability, 'no catalogue'
         candidates = self.known.get(actor, set())
         exact = [candidate for candidate in candidates if candidate.casefold() == ability.casefold()]
         if exact:
-            return exact[0], 'exata'
+            return exact[0], 'exact'
         base, suffix = self._split(ability)
         valid_rank = bool(VALID_RANK.fullmatch(suffix))
         official = self.catalog.official(base, self.class_of(actor)) if self.catalog else None
         if suffix and not valid_rank:
             repaired = self._repair_rank(official or base, suffix, candidates)
             if repaired:
-                return repaired, 'corrigida pelo catálogo'
+                return repaired, 'corrected by the catalogue'
         if official:
             name = f'{official} {suffix}'.strip()
             if suffix and not valid_rank:
-                return name, 'rank/nome incerto'
-            return name, 'nova habilidade' if name.casefold() == ability.casefold() else 'corrigida pelo catálogo'
+                return name, 'uncertain rank or name'
+            return name, 'new ability' if name.casefold() == ability.casefold() else 'corrected by the catalogue'
         matches = []
         for c in candidates:
             cb, cr = split_rank(c)
@@ -221,8 +221,8 @@ class AbilityBook:
                 matches.append((dist, c))
         matches.sort()
         if matches and (len(matches) == 1 or matches[1][0] > matches[0][0]):
-            return matches[0][1], 'corrigida pelo catálogo'
-        return ability, ('rank/nome incerto' if suffix and not valid_rank else 'nova habilidade')
+            return matches[0][1], 'corrected by the catalogue'
+        return ability, ('uncertain rank or name' if suffix and not valid_rank else 'new ability')
 
     def observe(self, actor: str, ability: str):
         # Do not learn OCR garbage as the next session's truth.

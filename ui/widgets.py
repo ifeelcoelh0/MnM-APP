@@ -70,7 +70,7 @@ class Switch(Choice):
 
     def show(self, on):
         self.on = on
-        self.button.configure(text='Ligado' if on else 'Desligado', bg=t.ACCENT_DARK if on else t.BUTTON,
+        self.button.configure(text='On' if on else 'Off', bg=t.ACCENT_DARK if on else t.BUTTON,
                               fg=t.ACCENT_TEXT if on else t.INK, activebackground=t.ACCENT_DARK if on else t.LINE,
                               highlightbackground=t.ACCENT if on else t.BUTTON_LINE)
 
@@ -238,6 +238,68 @@ class TimerRows(Rows):
         top, bottom = y + self.u(38), y + self.u(43)
         self.set(items[4], left, top, w, bottom)
         self.set(items[5], left, top, left + round((w - left) * (fraction or 0)), bottom, fill=color)
+
+
+class TableRows(Rows):
+    """(name, number, number, number); a heading has True at the end."""
+    ROW, GAP = 21, 3
+    ENDS = (0.64, 0.82, 1.0)  # right edge of each column of numbers
+
+    def create_row(self):
+        return (self.create_text(0, 0, anchor='nw'), *(self.create_text(0, 0, anchor='ne') for _ in self.ENDS))
+
+    def draw(self, items, y, row):
+        heading, w = len(row) == 5, self._width
+        font, small = self.f(13, heading), self.f(12 if heading else 13)
+        first = next((i for i, text in enumerate(row[1:4]) if text), 2)
+        room = round(w * self.ENDS[first]) - width_of(row[1 + first], small) - self.u(10)
+        self.set(items[0], 0, y, text=fit(row[0], font, room), font=font, fill=t.INK if heading else t.SOFT)
+        for item, end, text in zip(items[1:], self.ENDS, row[1:4]):
+            self.set(item, round(w * end), y, text=text, font=small, fill=t.MUTED if heading else t.INK)
+
+
+class IconButton(tk.Canvas):
+    """Drawn, because the fonts of each Windows show these symbols differently."""
+    def __init__(self, parent, icon, command, size, hint=lambda text: None):
+        super().__init__(parent, width=size, height=size, bg=t.BUTTON, highlightthickness=0, bd=0, cursor='hand2')
+        self.size, self.icon, self.hint, self.text, self._on = size, None, hint, '', True
+        self.command = command
+        self.show(icon)
+        self.bind('<Enter>', lambda _: self._over(True))
+        self.bind('<Leave>', lambda _: self._over(False))
+        self.bind('<ButtonRelease-1>', self._released)
+
+    def _over(self, on):
+        self.configure(bg=t.LINE if on and self._on else t.BUTTON)
+        self.hint(self.text if on else '')
+
+    def _released(self, event):
+        if self._on and 0 <= event.x < self.size and 0 <= event.y < self.size:
+            self.command()
+
+    def show(self, icon, text='', on=True, color=t.INK):
+        if (icon, text, on, color) == self.icon:
+            return
+        self.icon, self.text, self._on = (icon, text, on, color), text, on
+        self.delete('all')
+        ink, u = color if on else t.BUTTON_LINE, self.size / 24
+        thick = max(2, round(2 * u))
+        def box(*at):
+            self.create_rectangle(*(round(v * u) for v in at), fill=ink, width=0)
+        if icon in ('minus', 'plus'):
+            box(6, 11, 18, 13)
+            if icon == 'plus':
+                box(11, 6, 13, 18)
+        elif icon == 'pause':
+            box(7, 6, 10.5, 18)
+            box(13.5, 6, 17, 18)
+        elif icon == 'play':
+            self.create_polygon(8 * u, 5.5 * u, 18 * u, 12 * u, 8 * u, 18.5 * u, fill=ink)
+        elif icon == 'stop':
+            box(7, 7, 17, 17)
+        else:  # restart: an open circle that ends in an arrow
+            self.create_arc(6 * u, 6 * u, 18 * u, 18 * u, start=60, extent=-300, style='arc', outline=ink, width=thick)
+            self.create_polygon(12 * u, 2.5 * u, 12 * u, 10.5 * u, 17.5 * u, 6.5 * u, fill=ink)
 
 
 class ScrollArea(tk.Frame):

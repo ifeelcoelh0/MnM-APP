@@ -47,7 +47,7 @@ class Versions(unittest.TestCase):
 
     def test_no_network_is_explained(self):
         def broken(_url, _timeout):
-            raise OSError('sem rede')
+            raise OSError('no network')
         with self.assertLogs('mnm'), self.assertRaisesRegex(UpdateError, 'internet'):
             updates.check('0.9.0', URL, broken)
 
@@ -115,7 +115,7 @@ class OldHistory(Folder):
         lock = InstanceLock(data / 'app.lock')
         self.assertTrue(lock.acquire())
         self.addCleanup(lock.release)
-        with self.assertRaisesRegex(OSError, 'aberta'):
+        with self.assertRaisesRegex(OSError, 'still open'):
             old_data.bring(data, self.d / 'data')
         self.assertFalse((self.d / 'data').exists())
 
@@ -166,14 +166,14 @@ class Button(AppCase):
         self.assertFalse(ui.updater.busy)
 
     def test_no_network_changes_nothing_but_the_text(self):
-        ui = self.open_installed(mock.Mock(side_effect=UpdateError('sem rede')))
-        self.assertEqual((ui.updater.release, ui.updater.text), (None, 'sem rede'))
+        ui = self.open_installed(mock.Mock(side_effect=UpdateError('no network')))
+        self.assertEqual((ui.updater.release, ui.updater.text), (None, 'no network'))
         self.assertFalse(ui.main_ui.update_button.winfo_manager())
 
     def test_press_downloads_closes_and_hands_over(self):
         release = Release(notes='', **published())
         ui = self.open_installed(mock.Mock(return_value=release))
-        self.assertEqual(ui.main_ui.update_button.cget('text'), 'Atualizar')
+        self.assertEqual(ui.main_ui.update_button.cget('text'), 'Update')
         self.assertTrue(ui.main_ui.update_button.winfo_manager())
         installer = self.d / 'i.exe'
         with mock.patch('ui.updating.messagebox') as box, mock.patch.object(updates, 'download', return_value=installer) as get:

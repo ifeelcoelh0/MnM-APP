@@ -171,8 +171,8 @@ class GraphicalSessionFlow(unittest.TestCase):
                     self.assertEqual(ui.region['left'],40)
                     self.assertTrue(ui.capturing)
                     self.assertEqual(len(list((p/'sessions').glob('*.sqlite3'))),1)
-                    ui.show_overlay();root.update();ui.lock_overlay(False);root.update()
-                    self.assertEqual(set(ui.overlay.panels),{'timers','me','party'})
+                    ui.set_overlay_level('expanded');root.update()
+                    self.assertTrue(ui.overlay.body.visible)
                     ui.close()
                 finally:
                     try:

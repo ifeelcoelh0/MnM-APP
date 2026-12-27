@@ -19,16 +19,16 @@ int WINAPI WinMain(HINSTANCE self, HINSTANCE previous, LPSTR line, int show) {
     wchar_t *app[3], **args;
     int count;
     if (!GetModuleFileNameW(NULL, folder, 32000))
-        return fail(L"N\u00E3o foi poss\u00EDvel abrir a app.");
+        return fail(L"The app could not be opened.");
     *wcsrchr(folder, L'\\') = 0;
     args = CommandLineToArgvW(GetCommandLineW(), &count);
     if (!args)
-        return fail(L"N\u00E3o foi poss\u00EDvel abrir a app.");
+        return fail(L"The app could not be opened.");
     if (count == 1) {
-        CreateMutexW(NULL, FALSE, L"MnMCompanionAberta");  /* the installer waits for this */
+        CreateMutexW(NULL, FALSE, L"MnMCompanionAberta");  /* installers wait for this name; it must not change */
         SetCurrentDirectoryW(folder);
         wcscpy(path, folder);
-        wcscat(path, L"\\app\\arranque.py");
+        wcscat(path, L"\\app\\start.py");
         app[0] = args[0]; app[1] = path; app[2] = NULL;
         args = app;
         count = 2;
@@ -37,6 +37,6 @@ int WINAPI WinMain(HINSTANCE self, HINSTANCE previous, LPSTR line, int show) {
     HMODULE python = LoadLibraryExW(folder, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
     py_main run = python ? (py_main)(void *)GetProcAddress(python, "Py_Main") : NULL;
     if (!run)
-        return fail(L"A instala\u00E7\u00E3o est\u00E1 incompleta. Volta a instalar; os teus dados n\u00E3o se perdem.");
+        return fail(L"The installation is incomplete. Install it again; your data is not lost.");
     return run(count, args);
 }
