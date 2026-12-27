@@ -1,0 +1,276 @@
+"""Small building blocks. Each one redraws only what changed since the last call."""
+from __future__ import annotations
+from functools import lru_cache
+import tkinter as tk
+from tkinter import font as tkfont, ttk
+
+from . import theme as t
+
+
+def label(parent, text='', size=14, bold=False, color=t.INK, **kw):
+    return tk.Label(parent, text=text, font=t.font(size, bold), fg=color, bg=parent.cget('bg'), bd=0,
+                    padx=0, pady=0, anchor='w', justify='left', **kw)
+
+
+def button(parent, text, command, primary=False):
+    colors = (t.ACCENT, t.ACCENT_INK, '#A9D2F4') if primary else (t.BUTTON, t.INK, t.LINE)
+    return tk.Button(parent, text=text, command=command, font=t.font(14, primary), relief='flat', bd=0,
+                     bg=colors[0], fg=colors[1], activebackground=colors[2], activeforeground=colors[1],
+                     disabledforeground=t.MUTED, highlightthickness=1, highlightcolor=t.INK,
+                     highlightbackground=colors[0] if primary else t.BUTTON_LINE,
+                     padx=t.px(14), pady=t.px(7), cursor='hand2')
+
+
+def set_text(widget, text, **options):
+    """Tk redraws on every configure, even with the same value."""
+    options['text'] = text
+    changed = {k: v for k, v in options.items() if str(widget.cget(k)) != str(v)}
+    if changed:
+        widget.configure(**changed)
+
+
+def wrap_to_width(widget, container, margin=0):
+    """For a label packed with fill='x'. It asks for almost no width: otherwise
+    its size and the container's would keep changing each other for ever."""
+    widget.configure(width=1)
+    container.bind('<Configure>', lambda e: widget.configure(wraplength=max(80, e.width - margin)), add='+')
+
+
+class Choice(tk.Frame):
+    """One value out of a few, all visible."""
+    def __init__(self, parent, options, chosen, on_pick, text=str):
+        super().__init__(parent, bg=parent.cget('bg'))
+        self.buttons = {}
+        for value in options:
+            b = button(self, text(value), lambda v=value: (self.show(v), on_pick(v)))
+            b.pack(side='left', padx=(0 if not self.buttons else t.px(4), 0))
+            self.buttons[value] = b
+        self.show(chosen)
+
+    def show(self, chosen):
+        for value, b in self.buttons.items():
+            on = value == chosen
+            b.configure(bg=t.ACCENT_DARK if on else t.BUTTON, fg=t.ACCENT_TEXT if on else t.INK,
+                        activebackground=t.ACCENT_DARK if on else t.LINE,
+                        highlightbackground=t.ACCENT if on else t.BUTTON_LINE)
+
+
+class Switch(Choice):
+    def __init__(self, parent, on, on_change):
+        tk.Frame.__init__(self, parent, bg=parent.cget('bg'))
+        self.on, self.on_change = on, on_change
+        self.button = button(self, '', self.flip)
+        self.button.configure(width=9)
+        self.button.pack()
+        self.show(on)
+
+    def flip(self):
+        self.show(not self.on)
+        self.on_change(self.on)
+
+    def show(self, on):
+        self.on = on
+        self.button.configure(text='Ligado' if on else 'Desligado', bg=t.ACCENT_DARK if on else t.BUTTON,
+                              fg=t.ACCENT_TEXT if on else t.INK, activebackground=t.ACCENT_DARK if on else t.LINE,
+                              highlightbackground=t.ACCENT if on else t.BUTTON_LINE)
+
+
+class Section(tk.Frame):
+    """A titled panel. `head` takes extra controls on the right of the title."""
+    def __init__(self, parent, title):
+        super().__init__(parent, bg=t.PANEL, padx=t.px(18), pady=t.px(16))
+        self.head = tk.Frame(self, bg=t.PANEL)
+        self.head.pack(fill='x', pady=(0, t.px(10)))
+        label(self.head, title, 17, True).pack(side='left')
+
+    def row(self, title, hint=''):
+        """A setting: explanation on the left; the caller packs its control on the right."""
+        tk.Frame(self, bg=t.LINE, height=1).pack(fill='x')
+        line = tk.Frame(self, bg=t.PANEL, pady=t.px(8))
+        line.pack(fill='x')
+        text = tk.Frame(line, bg=t.PANEL)
+        text.pack(side='left', fill='x', expand=True)
+        label(text, title, 14, True).pack(anchor='w')
+        if hint:
+            note = label(text, hint, 13, color=t.MUTED)
+            note.pack(anchor='w', fill='x')
+            wrap_to_width(note, text)
+        return line
+
+
+class Table(ttk.Treeview):
+    """Rows of text; keeps its place and height, and skips identical updates."""
+    def __init__(self, parent, columns, empty=''):
+        names = [str(i) for i in range(len(columns))]
+        super().__init__(parent, columns=names, show='headings', selectmode='none', height=1, takefocus=0)
+        self.empty, self._shown = empty, None
+        for name, (title, width) in zip(names, columns):
+            side = 'w' if name == '0' else 'e'
+            self.heading(name, text=title, anchor=side)
+            self.column(name, width=t.px(width), minwidth=t.px(40), anchor=side, stretch=True)
+
+    def show_rows(self, rows):
+        rows = [tuple(map(str, r)) for r in rows] or [(self.empty,)]
+        if rows == self._shown:
+            return
+        old = self.get_children()
+        for item, row in zip(old, rows):
+            if self._shown and self.item(item, 'values') != row:
+                self.item(item, values=row)
+        for row in rows[len(old):]:
+            self.insert('', 'end', values=row)
+        if len(old) > len(rows):
+            self.delete(*old[len(rows):])
+        if self._shown is None or len(rows) != len(self._shown):
+            self.configure(height=len(rows))
+        self._shown = rows
+
+
+@lru_cache(maxsize=2000)
+def fit(text: str, font: tuple, width: int) -> str:
+    """Shorten with an ellipsis; measuring is slow, so results are remembered."""
+    f = _font(font)
+    if f.measure(text) <= width:
+        return text
+    while text and f.measure(text + '…') > width:
+        text = text[:-1]
+    return text.rstrip() + '…'
+
+
+@lru_cache(maxsize=50)
+def _font(font):
+    return tkfont.Font(font=font)
+
+
+@lru_cache(maxsize=200)
+def width_of(text: str, font: tuple) -> int:
+    return _font(font).measure(text)
+
+
+def forget_measures():
+    """Fonts belong to a Tk instance."""
+    fit.cache_clear()
+    width_of.cache_clear()
+    _font.cache_clear()
+
+
+class Rows(tk.Canvas):
+    """Reuses the drawn items: a countdown changes one text and one bar."""
+    ROW = 44
+
+    def __init__(self, parent, factor=1.0, width=200):
+        super().__init__(parent, bg=parent.cget('bg'), highlightthickness=0, bd=0, width=width, height=1)
+        self.factor, self._items, self._data, self._height = factor, [], [], 1
+        self.bind('<Configure>', self._resized)
+        self._width = width
+
+    def u(self, size):
+        return t.px(size * self.factor)
+
+    def f(self, size, bold=False):
+        return t.font(size, bold, self.factor)
+
+    def _resized(self, event):
+        if event.width != self._width:
+            self._width, data = event.width, self._data
+            self._data = []
+            self.show(data)
+
+    def show(self, data):
+        for i, row in enumerate(data):
+            if i == len(self._items):
+                self._items.append(self.create_row())
+                self._data = self._data[:i]
+            if i >= len(self._data) or self._data[i] != row:
+                self.draw(self._items[i], i * self.u(self.ROW), row)
+        for items in self._items[len(data):]:
+            self.delete(*items)
+        del self._items[len(data):]
+        self._data = list(data)
+        height = max(1, len(data) * self.u(self.ROW) - self.u(self.GAP))
+        if height != self._height:
+            self._height = height
+            self.configure(height=height)
+
+    def set(self, item, *place, **options):
+        if place:
+            self.coords(item, *place)
+        self.itemconfigure(item, **options)
+
+
+class RankRows(Rows):
+    """(name, value, fraction, bar colour, highlighted)"""
+    ROW, GAP = 34, 6
+
+    def create_row(self):
+        return (self.create_text(0, 0, anchor='nw'), self.create_text(0, 0, anchor='ne'),
+                self.create_rectangle(0, 0, 0, 0, width=0, fill=t.TRACK), self.create_rectangle(0, 0, 0, 0, width=0))
+
+    def draw(self, items, y, row):
+        name, value, fraction, color, bold = row
+        w, font = self._width, self.f(14, bold)
+        room = w - len(value) * width_of('0', font) - self.u(12)
+        self.set(items[0], 0, y, text=fit(name, font, room), font=font, fill=t.INK)
+        self.set(items[1], w, y, text=value, font=font, fill=t.INK)
+        top, bottom = y + self.u(21), y + self.u(26)
+        self.set(items[2], 0, top, w, bottom)
+        self.set(items[3], 0, top, round(w * min(1, max(0, fraction))), bottom, fill=color)
+
+
+class TimerRows(Rows):
+    """(clock, target, ability, note, fraction left or None, warning)"""
+    ROW, GAP = 52, 8
+
+    def create_row(self):
+        return (self.create_text(0, 0, anchor='w'), self.create_text(0, 0, anchor='nw'),
+                self.create_text(0, 0, anchor='ne'), self.create_text(0, 0, anchor='nw'),
+                self.create_rectangle(0, 0, 0, 0, width=0, fill=t.TRACK), self.create_rectangle(0, 0, 0, 0, width=0))
+
+    def draw(self, items, y, row):
+        clock, target, ability, note, fraction, low = row
+        w, left, color = self._width, self.u(78), t.WARN if low else t.ACCENT
+        title, small = self.f(15, True), self.f(13)
+        room = w - left - (width_of(note, small) + self.u(10) if note else 0)  # the ability shares its line
+        self.set(items[0], 0, y + self.u(22), text=clock, font=self.f(26, True), fill=color)
+        self.set(items[1], left, y, text=fit(target, title, w - left), font=title, fill=t.INK)
+        self.set(items[2], w, y + self.u(19), text=note, font=small, fill=t.WARN if low else t.MUTED)
+        self.set(items[3], left, y + self.u(19), text=fit(ability, small, room), font=small, fill=t.MUTED)
+        top, bottom = y + self.u(38), y + self.u(43)
+        self.set(items[4], left, top, w, bottom)
+        self.set(items[5], left, top, left + round((w - left) * (fraction or 0)), bottom, fill=color)
+
+
+class ScrollArea(tk.Frame):
+    """Vertical scrolling page; the wheel works anywhere over it."""
+    def __init__(self, parent):
+        super().__init__(parent, bg=t.BG)
+        self.canvas = tk.Canvas(self, bg=t.BG, highlightthickness=0, bd=0)
+        self.bar = ttk.Scrollbar(self, orient='vertical', command=self.canvas.yview)
+        self.canvas.configure(yscrollcommand=self._scrolled)
+        self.canvas.pack(side='left', fill='both', expand=True)
+        self.body = tk.Frame(self.canvas, bg=t.BG, padx=t.px(28), pady=t.px(22))
+        self._window = self.canvas.create_window(0, 0, window=self.body, anchor='nw')
+        self.body.bind('<Configure>', lambda _: self.canvas.configure(scrollregion=self.canvas.bbox('all')))
+        self.canvas.bind('<Configure>', lambda e: self.canvas.itemconfigure(self._window, width=e.width))
+        self.bind('<Enter>', lambda _: self._wheel(True))
+        self.bind('<Leave>', lambda _: self._wheel(False))
+
+    def _scrolled(self, first, last):
+        needed = float(first) > 0 or float(last) < 1
+        if needed != bool(self.bar.winfo_manager()):
+            if needed:
+                self.bar.pack(side='right', fill='y', before=self.canvas)
+            else:
+                self.bar.pack_forget()
+        self.bar.set(first, last)
+
+    def _wheel(self, on):
+        for event, step in (('<MouseWheel>', None), ('<Button-4>', -1), ('<Button-5>', 1)):
+            if on:
+                self.bind_all(event, lambda e, s=step: self._scroll(e, s))
+            else:
+                self.unbind_all(event)
+
+    def _scroll(self, event, step):
+        if self.bar.winfo_manager() and not isinstance(event.widget, (str, tk.Listbox)):
+            self.canvas.yview_scroll(step or -int(event.delta / 120), 'units')

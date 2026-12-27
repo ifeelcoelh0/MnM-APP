@@ -1,0 +1,1527 @@
+"""M&M Companion: control centre over the combat engine.
+
+Python 3.11+ on Windows. Run `py app.py` after installing requirements.
+"""
+from __future__ import annotations
+import csv
+import json
+import logging
+from logging.handlers import RotatingFileHandler
+from collections import deque, Counter
+from dataclasses import replace
+from datetime import datetime
+import os
+from pathlib import Path
+import queue
+import re
+import sqlite3
+import threading
+import time
+import tkinter as tk
+from tkinter import ttk, messagebox, filedialog
+
+from catalog import CLASSES, Catalog, read_import
+from alerts import Alerts
+from engine import Event, NewerDatabase, PartyConfig, PartyStats, interpret_line
+from safe_store import InstanceLock, read_json, set_aside, write_json
+from reconciler import Reconciler, join_wrapped
+from ocr_source import OCRReader, OCR_TIMEOUT_S, AUTO_PROFILE, PROFILES, FrameChangeDetector
+from session_lifecycle import archive_and_rotate, finish_interrupted_rotation, SessionClock
+from combat_context import AbilityBook, AmountMonitor
+from moments import MomentReader, is_chatter, resist_table
+import native
+import old_data
+import places
+from personal import PersonalStats
+import preferences
+from roster import PlayerRoster
+from timers import TimerBoard
+from windows import COMBINED, PARTY, PERSONAL, TITLES, valid_region
+from ui.main_window import MainWindow
+from ui.overlay import Overlay
+from ui.definitions import APP_NAME, APP_VERSION, MODES, fmt_number
+from ui.updating import Updater, ask_for_old_data
+from ui import view as views
+
+DATA = places.DATA
+CONFIG_FILE = DATA / 'config.json'
+DB_FILE = DATA / 'current_session.sqlite3'
+UI_FILE = DATA / 'ui.json'
+ROSTER_FILE = DATA / 'players.json'
+ABILITY_FILE = DATA / 'abilities.json'
+CATALOG_FILE = DATA / 'habilidades_importadas.json'
+CLOCK_FILE = DATA / 'current_session.meta.json'
+LOCK_FILE = DATA / 'app.lock'
+MAX_REREADS, REREAD_EVERY_S = 8, 0.5  # of a screen that stopped changing
+# What may be missing before and after a row that is part of a longer message.
+WRAPPED = (('', ' damage.'), ('', ' of damage.'), ('', ' points of damage.'),
+           ('', ' Health.'), ('You hit a wolf ', ''), ('You hit a wolf for ', ''))
+MAX_OCR_FAILURES = 5       # consecutive; one bad scan must not end the session
+MAX_CAPTURE_FAILURES = 20  # about 10 s, e.g. lock screen or resolution change
+log = logging.getLogger('mnm')
+
+
+def setup_logging(folder: Path):
+    """Rotating technical log; the app must still start if it cannot be written."""
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        handler = RotatingFileHandler(folder / 'app.log', maxBytes=1_000_000,
+                                      backupCount=3, encoding='utf-8', delay=True)
+    except OSError:
+        return
+    handler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(message)s'))
+    log.addHandler(handler)
+    log.setLevel(logging.INFO)
+
+
+def valid_preferences(data) -> dict:
+    """Keep every usable preference; one bad field must not cost the others."""
+    if not isinstance(data, dict):
+        raise ValueError('estrutura inválida')
+    def number(v):
+        return isinstance(v, (int, float)) and not isinstance(v, bool)
+    checks = {
+        'region': valid_region(data.get('region')),
+        'party_region': valid_region(data.get('party_region')),
+        'screen': isinstance(data.get('screen'), list) and len(data['screen']) == 2
+                  and all(number(v) for v in data['screen']),
+        'mode': data.get('mode') in MODES,
+        'tesseract': isinstance(data.get('tesseract'), str),
+        'opacity': number(data.get('opacity')) and 0.3 <= data['opacity'] <= 1,
+        'overlay_x': number(data.get('overlay_x')),
+        'overlay_y': number(data.get('overlay_y')),
+    }
+    if not isinstance(data.get('panels'), dict) and checks['overlay_x'] and checks['overlay_y']:
+        data = {**data, 'panels': {'party': [data['overlay_x'], data['overlay_y']]}}  # single overlay before 0.9
+    return {**preferences.load(data), **{key: data[key] for key, usable in checks.items() if usable}}
+
+
+def salvage_events(damaged: Path, stats: PartyStats) -> int:
+    """Copy whatever is still readable from a damaged session into a new one."""
+    import contextlib
+    saved = []
+    with contextlib.closing(sqlite3.connect(f'{damaged.resolve().as_uri()}?mode=ro', uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        names = [n.strip() for n in PartyStats._COLUMNS.split(',')]
+        try:
+            for row in db.execute('SELECT * FROM events ORDER BY id'):
+                values = {n: row[n] for n in names if n in row.keys() and row[n] is not None}
+                if isinstance(values.get('amount'), int) and isinstance(values.get('timestamp'), float):
+                    values['inferred_target'] = bool(values.get('inferred_target'))
+                    saved.append(Event(**values))
+        except (sqlite3.Error, TypeError):
+            pass  # keep the rows before the damage
+    stats.add_many(saved)
+    return len(saved)
+
+
+def open_session(config, notices: list[str]) -> PartyStats:
+    """Open the active session. A damaged database is set aside, never deleted."""
+    try:
+        return PartyStats(config, DB_FILE)
+    except sqlite3.OperationalError:
+        raise  # locked, full disk or no permission: the data itself may be fine
+    except sqlite3.DatabaseError as exc:
+        log.error('Base de dados danificada: %s', exc)
+        damaged = set_aside(DB_FILE)
+        for suffix in ('-journal', '-wal', '-shm'):
+            extra = DB_FILE.with_name(DB_FILE.name + suffix)
+            if extra.exists():
+                extra.rename(damaged.with_name(damaged.name + suffix))
+        stats = PartyStats(config, DB_FILE)
+        try:
+            count = salvage_events(damaged, stats)
+        except sqlite3.Error:
+            count = 0
+        notices.append(f'A base de dados da sessão estava danificada. Foram recuperados {count} eventos; '
+                       f'o ficheiro original ficou em {damaged.name}.')
+        return stats
+
+
+class App:
+    # Technical counters stored inside the session database, archive included.
+    METRICS = ('frames', 'ocr_calls', 'skipped_unchanged', 'dropped_frames', 'roi_scans', 'full_scans',
+               'avg_ocr_ms', 'avg_capture_ms', 'avg_preparation_ms', 'avg_parse_ms', 'queue_wait_ms', 'error_count')
+
+    def __init__(self, root: tk.Tk):
+        self.root = root
+        self.root.title(f'{APP_NAME} {APP_VERSION}')
+        self.root.report_callback_exception = self.on_ui_error
+        scale = max(1.0, root.winfo_fpixels('1i') / 96)
+        width = min(round(1200 * scale), root.winfo_screenwidth() - 40)
+        height = min(round(840 * scale), root.winfo_screenheight() - 100)
+        self.root.geometry(f'{width}x{height}')
+        self.root.minsize(min(width, round(1000 * scale)), min(height, round(600 * scale)))
+        self.notices: list[str] = []
+        self.ui_preferences = read_json(UI_FILE, valid_preferences, self.notices) or {}
+        self.prefs = preferences.load(self.ui_preferences)
+        self.config = PartyConfig.load(CONFIG_FILE, self.notices)
+        self.stats = open_session(self.config, self.notices)
+        self.stats.window_s = self.prefs['dps_window']
+        done = finish_interrupted_rotation(self.stats, DATA)
+        if done:
+            self.notices.append(f'A sessão anterior já estava arquivada em {done.name}; começa uma contagem nova.')
+        self.ask_before_resuming = self.stats.event_count > 0
+        self.roster = PlayerRoster(ROSTER_FILE, self.notices)
+        for name in self.config.members:
+            self.roster.add(name)
+        self.catalog = Catalog.load(CATALOG_FILE, self.notices)
+        self.abilities = AbilityBook(ABILITY_FILE, self.notices, self.catalog,
+                                     lambda name: self.config.class_of(name))
+        self.moment_reader = MomentReader(self.config, self.catalog)
+        self.timers = TimerBoard(self.config, self.catalog)
+        self.recent_moments = deque(self.stats.moments(), maxlen=2000)
+        self.alerts = Alerts(self.prefs, native.Beeper())
+        self.unread_lines = deque(maxlen=30)
+        self.audit_counts = Counter()
+        self.audit_samples = deque(maxlen=150)
+        # The main window (the personal one when there are two) and the party's.
+        self.reconciler = Reconciler(countable=self.is_known_line)
+        self.party_reconciler = Reconciler(countable=self.is_combat_event)
+        self.amounts = AmountMonitor()
+        self.rebuild_personal(lambda e: self.amounts.is_atypical(e.kind, e.source, e.ability, e.amount))
+        self.unsaved_rejected: list[tuple[float, str, str, str]] = []
+        self.unsaved_moments = []
+        self.unsaved_events: list[Event] = []  # accepted, but SQLite refused them
+        self.error_count = 0
+        self.last_error = ''
+        self.msg_queue: queue.Queue = queue.Queue()
+        self.workers: list[threading.Thread] = []
+        self.running_windows: set[str] = set()
+        self.frame_queues: list[queue.Queue] = []
+        self.window_health: dict[str, dict] = {}
+        self.raw_debug = deque(maxlen=500)  # volatile unless the user explicitly exports it
+        self.dropped_frames = 0
+        self.queue_wait_ms = 0.0
+        self.pending_frames = 0
+        self.stop_signal = threading.Event()
+        self.capturing = False
+        self.generation = 0
+        self.region = self.ui_preferences.get('region')
+        self.party_region = self.ui_preferences.get('party_region')
+        prior_screen = self.ui_preferences.get('screen')
+        self.region_needs_review = bool((self.region or self.party_region) and prior_screen and prior_screen !=
+            [root.winfo_screenwidth(),root.winfo_screenheight()])
+        # Kept on disk until a new region is chosen, so that returning to the
+        # original resolution brings the region back.
+        self.parked_region = (self.region, self.party_region, prior_screen) if self.region_needs_review else None
+        if self.region_needs_review:
+            self.region = self.party_region = None  # Do not OCR the wrong UI after a resolution change.
+        self.clock = SessionClock.load(CLOCK_FILE, self.notices)
+        # Older sessions may not have a clock sidecar. On recovery we must not
+        # count the hours during which the app was shut down as measured time.
+        # The last event is always inside measured time, even if the clock is lost.
+        if self.stats.event_count and self.clock.paused_at is None:
+            self.clock.pause(max(self.clock.last_saved_at or 0, self.stats.last_timestamp))
+        self._last_clock_save = 0.0
+        self.frames = 0
+        self.avg_ocr_ms = 0.0
+        self.ocr_samples: list[float] = []
+        self.ocr_calls = 0
+        self.skipped_unchanged = 0
+        self.avg_capture_ms = 0.0
+        self.avg_preparation_ms = 0.0
+        self.avg_parse_ms = 0.0
+        self.roi_scans = 0
+        self.full_scans = 0
+        self.load_metrics()
+        self.mode = tk.StringVar(value=self.ui_preferences.get('mode', 'DPS 60s') if self.ui_preferences.get('mode') in MODES else 'DPS 60s')
+        self.MODES = MODES
+        self.me = tk.StringVar(value=self.config.player_name)
+        self.other = tk.StringVar(value=', '.join(self.config.players))
+        self.pet_map = tk.StringVar(value=', '.join(f'{k}={v}' for k, v in self.config.pets.items()))
+        self.player_choice = tk.StringVar()
+        self.my_class = tk.StringVar(value=self.config.class_of(self.config.player_name))
+
+        self.tesseract = tk.StringVar(value=places.tesseract_path(self.ui_preferences.get('tesseract')))
+        self.status = tk.StringVar(value='Pronto. Escolhe as zonas em Definições e inicia a leitura.')
+        self.opacity = tk.DoubleVar(value=self.ui_preferences.get('opacity',0.89))
+        self.overlay: Overlay | None = None
+        self.view = None  # what the screens show; see ui/view.py
+        self._front_checked = 0.0
+        self._combat_lines = None, {}  # (configuration, {line: is it a result?})
+        self.pressed: queue.Queue = queue.Queue()
+        self.shortcuts = native.Shortcuts(self.pressed)
+        self._resists_at, self._resists = None, []
+        self.last_render = 0.0
+        self.pending_redraw = False
+        self.last_ocr_wall = None
+        self.last_frame_age_ms = 0.0
+        self.last_drop_at = None
+        self.last_reconcile_state = 'baseline'
+        self._closing = False
+        self.updater = Updater(self)
+        self.build()
+        self.poll_job = self.root.after(200, self.poll)
+        self._preferences_job = self._notice_job = None
+        if self.notices:
+            for notice in self.notices:
+                log.warning(notice)
+            self.status.set(self.notices[0])
+            self._notice_job = self.root.after(300, lambda: messagebox.showwarning('Recuperação de dados', '\n\n'.join(self.notices)))
+        self.root.protocol('WM_DELETE_WINDOW', self.close)
+        self.start_shortcuts()
+
+    def build(self):
+        """Compose the four pages; App remains the controller."""
+        self.main_ui = MainWindow(self)
+        self.mode.trace_add('write', lambda *_: self.mode_changed())
+        self.render()
+
+    def refresh_party_list(self):
+        """Refresh visible party, friends, pets and class from the canonical model."""
+        if hasattr(self, 'main_ui'):
+            self.main_ui.pages['grupo'].refresh()
+            self.main_ui.pages['combate'].refresh()
+
+    def mode_changed(self):
+        if hasattr(self, 'main_ui'):
+            self.main_ui.pages['combate'].refresh()
+        self.render()
+        self.save_preferences()
+
+    def rebuild_personal(self, also=lambda e: None):
+        """Only at the start and when past credit changes; otherwise it is incremental."""
+        version = self.personal.version + 1 if hasattr(self, 'personal') else 0
+        self.personal = PersonalStats(self.config.player_name, self.prefs['fight_idle'])
+        for e in self.stats.iter_events():
+            also(e)
+            self.personal.add_event(e, *self.stats.attribute_event(e))
+        for m in self.stats.moments():
+            self.personal.add_moment(m, self.is_mez(m))
+        self.personal.version += version  # never repeats, so screens notice
+
+    def is_mez(self, moment) -> bool:
+        return moment.kind == 'effect_start' and any(a.category == 'mez' for a in self.catalog.find(moment.ability))
+
+    # Choices made in Definições
+    def set_pref(self, key, value):
+        self.prefs[key] = value
+        if key == 'dps_window':
+            self.stats.window_s = value
+        elif key == 'fight_idle':
+            self.rebuild_personal()
+        elif self.overlay and key in ('show_timers', 'show_me', 'show_party', 'overlay_size'):
+            self.overlay.rebuild()
+        self.save_preferences_soon()
+        self.render()
+
+    def start_shortcuts(self):
+        self.shortcuts.start(self.prefs['shortcuts'])
+        if self.shortcuts.refused:
+            self.status.set('Atalhos já usados por outro programa: ' + ', '.join(self.shortcuts.refused)
+                            + '. Muda-os em Definições.')
+
+    def set_shortcut(self, action, text):
+        if text in (keys for other, keys in self.prefs['shortcuts'].items() if other != action):
+            self.status.set(f'{text} já é usado por outra ação.')
+            return
+        self.prefs['shortcuts'][action] = text
+        self.save_preferences()
+        self.start_shortcuts()
+
+    def run_shortcuts(self):
+        actions = {'lock': self.flip_overlay_lock, 'pause': self.toggle_run, 'new_session': self.new_session}
+        try:
+            action = self.pressed.get_nowait()
+        except queue.Empty:
+            return
+        actions[action]()
+
+    def add_party_player(self):
+        name = self.player_choice.get().strip()
+        if not self.roster.add(name):
+            # Already known is fine; invalid names are not.
+            if not any(n.casefold() == name.casefold() for n in self.roster.names):
+                messagebox.showwarning('Jogador','Indica um nome de personagem válido.')
+                return
+        members = [n.strip() for n in self.other.get().split(',') if n.strip()]
+        if name.casefold() in {n.casefold() for n in members + [self.me.get()]}:
+            self.refresh_party_list()
+            return
+        if len(members) >= 5:
+            messagebox.showwarning('Party','Máximo de 6 personagens, incluindo a tua.')
+            return
+        members.append(name)
+        self.other.set(', '.join(members))
+        self.player_choice.set('')
+        self.apply_config()
+
+    def remove_party_player(self, name: str):
+        members = [n.strip() for n in self.other.get().split(',') if n.strip()]
+        self.other.set(', '.join(n for n in members if n.casefold() != name.casefold()))
+        pets = {pet: owner for pet, owner in self.config.pets.items() if owner.casefold() != name.casefold()}
+        self.pet_map.set(', '.join(f'{pet}={owner}' for pet,owner in pets.items()))
+        self.apply_config()
+
+    def forget_player(self):
+        name = self.player_choice.get().strip()
+        if not name:
+            messagebox.showinfo('Jogadores conhecidos','Escolhe primeiro o nome a esquecer.')
+            return
+        if name.casefold() in {n.casefold() for n in self.config.members}:
+            messagebox.showwarning('Party ativa','Retira primeiro este jogador da party atual.')
+            return
+        if messagebox.askyesno('Esquecer jogador',f'Remover {name} da lista de conhecidos?'):
+            self.roster.remove(name)
+            self.player_choice.set('')
+            self.refresh_party_list()
+
+    def pick_tesseract(self):
+        f = filedialog.askopenfilename(title='tesseract.exe', filetypes=[('Executável', '*.exe'), ('Todos', '*.*')])
+        if f: self.tesseract.set(f)
+
+    def apply_config(self):
+        players = [p.strip() for p in self.other.get().split(',') if p.strip()]
+        me = self.me.get().strip() or 'Tu'
+        distinct = {n.casefold() for n in players + [me]}
+        if len(players) > 5 or len(distinct) != len(players) + 1:
+            messagebox.showerror('Party','Configura até 6 jogadores, sem nomes repetidos.')
+            return
+        pets = {}
+        for pair in self.pet_map.get().split(','):
+            if not pair.strip(): continue
+            if '=' not in pair:
+                messagebox.showerror('Formato de pet', 'Usa Pet=Dono, Pet2=Dono2')
+                return
+            pet, owner = [x.strip() for x in pair.split('=', 1)]
+            if pet and owner: pets[pet] = owner
+        previous = self.config.player_name
+        renamed = False
+        if me.casefold() != previous.casefold():
+            # 'Tu' is only the placeholder of a first run, always the same person.
+            renamed = previous == 'Tu' or not self.stats.event_count or messagebox.askyesno(
+                'Nome da personagem', f'{me} é a mesma personagem que {previous}, com o nome corrigido?\n\n'
+                f'Sim: os resultados desta sessão e os pets passam para {me}.\n'
+                f'Não: os resultados de {previous} ficam em separado.')
+            pets = {pet: (me if owner.casefold() == previous.casefold() else owner) for pet, owner in pets.items()
+                    if renamed or owner.casefold() != previous.casefold()}
+        self.pet_map.set(', '.join(f'{pet}={owner}' for pet, owner in pets.items()))
+        classes = dict(self.config.classes)
+        if renamed and previous in classes:
+            classes.setdefault(me, classes.pop(previous))
+        new = PartyConfig(me, players, pets, aliases=self.config.aliases, classes=classes)
+        if new.to_dict() != self.config.to_dict():
+            known = {n.casefold() for n in self.config.members + list(self.config.pets)}
+            joined = [n for n in new.members + list(new.pets) if n.casefold() not in known]
+            self.use_config(new)
+            if renamed:
+                self.stats.rename_owner(previous, me)
+                self.rebuild_personal()
+            self.offer_recovery(joined)
+        try:
+            self.config.save(CONFIG_FILE)
+        except OSError as exc:
+            self.note_error('Configuração por gravar', exc)
+            messagebox.showwarning('Grupo', f'A alteração está ativa, mas não foi possível gravá-la.\n\n{exc}')
+        for name in new.members:
+            self.roster.add(name)
+        self.other.set(', '.join(players))
+        self.refresh_party_list()
+        self.render()
+        self.status.set('Party/pets atualizados. Os resultados anteriores não mudaram.')
+
+    def use_config(self, new: PartyConfig):
+        self.config = self.moment_reader.config = self.timers.config = new
+        self.stats.config = new  # Past events keep the player credited at the time.
+        if new.player_name != self.personal.player:
+            self.rebuild_personal()
+        self.my_class.set(new.class_of(new.player_name))
+
+    def set_class(self, player: str, class_name: str):
+        """A class belongs to the character and stays when they leave the party."""
+        classes = {k: v for k, v in self.config.classes.items() if k != player}
+        if class_name in CLASSES:
+            classes[player] = class_name
+        new = PartyConfig.from_dict({**self.config.to_dict(), 'classes': classes})
+        self.use_config(new)
+        try:
+            new.save(CONFIG_FILE)
+        except OSError as exc:
+            self.note_error('Configuração por gravar', exc)
+        self.refresh_party_list()
+        self.render()
+
+    def suggested_class(self, player: str) -> str:
+        return self.catalog.suggest_class(self.abilities.known.get(player, ()))
+
+    def import_abilities(self):
+        path = filedialog.askopenfilename(title='Importar habilidades',
+                                          filetypes=[('CSV ou JSON', '*.csv *.json'), ('Todos', '*.*')])
+        if not path:
+            return
+        try:
+            accepted, refused = read_import(Path(path))
+            if accepted:
+                self.catalog.add(accepted)
+                self.moment_reader = MomentReader(self.config, self.catalog)
+        except (OSError, ValueError, csv.Error) as exc:
+            messagebox.showerror('Importar habilidades', f'Não foi possível importar. Nada mudou.\n\n{exc}')
+            return
+        report = f'{len(accepted)} habilidades importadas, {len(refused)} linhas recusadas.'
+        self.status.set(report)
+        if refused:
+            messagebox.showwarning('Importar habilidades', report + '\n\n' + '\n'.join(refused[:10]))
+        self.render()
+
+    def start_timer_by_hand(self, ability: str, target: str):
+        if not ability.strip():
+            return
+        timer = self.timers.start_by_hand(ability.strip(), target.strip() or 'alvo', time.time())
+        self.status.set(f'Timer iniciado: {timer.ability}.' if timer else
+                        'Essa habilidade não está na base ou não é mezz, debuff nem buff.')
+        self.render()
+
+    def offer_recovery(self, joined: list[str]):
+        """Someone joined the party late: their earlier lines were kept."""
+        try:
+            self.save_rejected()
+            found = self.stats.recoverable(joined) if joined else []
+            if found:
+                events = [e for _, group in found for e in group]
+                since = datetime.fromtimestamp(min(e.timestamp for e in events)).strftime('%H:%M')
+                totals = {kind: sum(e.amount for e in events if e.kind == kind)
+                          for kind in ('damage', 'healing', 'incoming')}
+                if messagebox.askyesno('Resultados anteriores',
+                        f'Há {len(events)} ações de {", ".join(joined)} nesta sessão, desde as {since}, '
+                        f'lidas antes de entrar no grupo:\n\nDano {fmt_number(totals["damage"])}  ·  '
+                        f'Cura {fmt_number(totals["healing"])}  ·  Recebido {fmt_number(totals["incoming"])}'
+                        '\n\nIncluir nos resultados?'):
+                    self.stats.recover(found)
+                    self.rebuild_personal()
+        except sqlite3.Error as exc:
+            self.note_error('Recuperação de linhas anteriores', exc)
+        finally:
+            # Those same lines may still be on screen; never count them again.
+            self.reconciler.settle_visible()
+            self.party_reconciler.settle_visible()
+
+    def correct_history(self):
+        """Explicit action: apply today's names and pet owners to this session."""
+        if not self.save_events():
+            messagebox.showerror('Corrigir sessão', f'Há eventos por gravar.\n\n{self.last_error}')
+            return
+        changes = self.stats.pending_corrections()
+        if not changes:
+            messagebox.showinfo('Corrigir sessão', 'Os resultados já correspondem ao grupo e aos pets atuais.')
+            return
+        moves = Counter((old, new + (f' (pet {pet})' if pet else '')) for _, old, new, pet in changes)
+        summary = '\n'.join(f'{old} → {new}: {count} eventos' for (old, new), count in moves.most_common(8))
+        if not messagebox.askyesno('Corrigir sessão', 'Usa isto só se um nome ou o dono de um pet estava errado.\n\n'
+                f'{summary}\n\nÉ guardada uma cópia da sessão antes da alteração. Continuar?'):
+            return
+        self.stats.archive(DB_FILE.with_name(DB_FILE.stem + '.antes-da-correcao.sqlite3'))
+        self.stats.correct_history(changes)
+        self.rebuild_personal()
+        self.render()
+        self.status.set(f'{len(changes)} eventos corrigidos nesta sessão.')
+
+    def save_preferences(self):
+        try:
+            region, party_region, screen = (self.parked_region
+                if self.parked_region and not (self.region or self.party_region) else
+                (self.region, self.party_region, [self.root.winfo_screenwidth(),self.root.winfo_screenheight()]))
+            write_json(UI_FILE, {**self.prefs, 'region':region, 'party_region':party_region, 'screen':screen,
+                'mode':self.mode.get(), 'tesseract':self.tesseract.get(), 'opacity':self.opacity.get()})
+        except (OSError,ValueError,tk.TclError) as exc:
+            self.status.set(f'Não foi possível guardar as preferências: {exc}')
+
+    def save_preferences_soon(self):
+        """For sliders: one write after the movement ends, not one per pixel."""
+        if self._preferences_job is not None:
+            self.root.after_cancel(self._preferences_job)
+        self._preferences_job = self.root.after(500, self._save_preferences_now)
+
+    def _save_preferences_now(self):
+        self._preferences_job = None
+        self.save_preferences()
+
+    def get_report(self):
+        report = self.stats.report(now=self.view_now())
+        report['duration'] = self.clock.effective_duration(self.stats.first_timestamp,self.view_now())
+        return report
+
+    def show_overlay(self):
+        if self.overlay is None:
+            self.overlay = Overlay(self)
+        self.overlay.set_hidden(False)
+        self.render()
+
+    def hide_overlay(self):
+        if self.overlay:
+            self.overlay.set_hidden(True)
+        self.render()
+
+    def toggle_overlay(self):
+        self.hide_overlay() if self.overlay and not self.overlay.hidden else self.show_overlay()
+
+    def lock_overlay(self, locked: bool):
+        self.prefs['overlay_locked'] = locked
+        if self.overlay is None or self.overlay.hidden:
+            self.show_overlay()
+        self.overlay.set_locked(locked)
+        self.main_ui.pages['definicoes'].refresh()
+        self.save_preferences()
+
+    def flip_overlay_lock(self):
+        self.lock_overlay(not self.prefs['overlay_locked'])
+
+    def toggle_run(self):
+        if self.capturing:
+            if self.stop_worker(wait=True):
+                self.clock.pause(time.time())
+                self.clock.save(CLOCK_FILE)
+                self.abilities.save()
+                self.save_record()
+                self.status.set('Leitura em pausa. Os totais ficaram guardados.')
+        elif self.ask_before_resuming and self.stats.event_count:
+            first, last = (datetime.fromtimestamp(t) for t in (self.stats.first_timestamp, self.stats.last_timestamp))
+            damage = sum(row['damage'] for row in self.get_report()['totals'].values())
+            answer = messagebox.askyesnocancel('Sessão anterior',
+                f'Há uma sessão por terminar, de {first:%d/%m %H:%M} a {last:%d/%m %H:%M}, com '
+                f'{self.stats.event_count} eventos e {fmt_number(damage)} de dano.\n\n'
+                'Sim: continuar essa sessão.\nNão: arquivá-la e começar uma nova.')
+            if answer is None:
+                return
+            if answer:
+                self.ask_before_resuming = not self.start_live(resume=True)
+            else:
+                self.new_session()
+        else:
+            self.start_live(resume=True)
+        self.render()
+
+    def new_session(self):
+        """One-click non-destructive rotation with the same OCR region/config."""
+        # Check preconditions BEFORE modifying the previous session.
+        if not self.region:
+            messagebox.showinfo('Zona de leitura','Escolhe primeiro a zona da janela do jogo, em Definições.')
+            return
+        if not self.check_ocr():
+            return
+        if not self.stop_worker(wait=True):
+            messagebox.showerror('Nova sessão','O OCR anterior ainda está a terminar. Tenta novamente.')
+            return
+        if not self.save_events():
+            messagebox.showerror('Nova sessão','Há eventos que ainda não foi possível gravar. A sessão atual foi mantida; '
+                                 f'tenta novamente.\n\n{self.last_error}')
+            return
+        try:
+            self.save_moments()
+            self.save_rejected()
+            self.save_metrics()
+            dest = archive_and_rotate(self.stats,self.config,DATA,clock=self.clock)
+        except Exception as exc:
+            messagebox.showerror('Nova sessão',f'Não foi possível arquivar a sessão. Os dados foram preservados.\n\n{exc}')
+            self.status.set('Arquivo falhou; sessão anterior preservada.')
+            return
+        self.ask_before_resuming = False
+        self.reconciler.reset()
+        self.party_reconciler.reset()
+        self.recent_moments.clear()
+        self.timers.clear()
+        self.rebuild_personal()
+        self.unread_lines.clear()
+        self.abilities.begin_session()
+        self.clock.reset()
+        self.clock.save(CLOCK_FILE)
+        self.abilities.save()
+        self.clear_metrics()
+        active = self.start_live(resume=False)
+        if active:
+            self.status.set(f'Nova sessão ativa; anterior arquivada em {dest.name if dest else "nenhum evento anterior"}.')
+        else:
+            self.status.set('Contagem reiniciada e sessão anterior arquivada, mas a leitura não começou. Carrega em Iniciar leitura.')
+        self.render()
+
+    def reset(self):
+        """Backward-compatible development API; use new_session in the UI."""
+        self.new_session()
+
+    def open_sessions(self):
+        target = DATA / 'sessions'
+        target.mkdir(parents=True,exist_ok=True)
+        if os.name == 'nt':
+            os.startfile(str(target))
+        else:
+            messagebox.showinfo('Histórico',f'Pasta de sessões: {target}')
+
+    def capture_quality(self) -> tuple[str, bool]:
+        """What to tell the user about the reading, and whether all is well."""
+        if self.unsaved_events:
+            return f'{len(self.unsaved_events)} resultados por gravar', False
+        if not self.capturing:
+            return 'Leitura parada', False
+        if self.last_drop_at is not None and time.time() - self.last_drop_at < 5:
+            return 'Leitura a perder imagens', False
+        if self.pending_frames >= 3 or self.last_frame_age_ms > 3500:
+            return 'Leitura atrasada', False
+        if self.last_ocr_wall and time.time() - self.last_ocr_wall > 2.5:
+            return 'Dados desatualizados', False
+        if self.last_reconcile_state in ('uncertain-no-overlap', 'rebaseline-after-loss', 'uncertain-incremental'):
+            return 'Contagem incerta', False
+        return 'A ler', True
+
+    def window_states(self) -> dict[str, tuple[str, bool]]:
+        """Short state of each window being read, for the side bar."""
+        states = {}
+        for window in self.regions():
+            health = self.window_health.get(window, {})
+            seen = health.get('last_ocr_wall')
+            if not self.capturing:
+                states[window] = 'Parada', False
+            elif seen is None:
+                states[window] = 'A iniciar', True
+            elif health.get('pending_frames', 0) >= 3 or time.time() - seen > 2.5:
+                states[window] = 'Atrasada', False
+            elif health.get('last_reconcile_state') in ('uncertain-no-overlap', 'rebaseline-after-loss'):
+                states[window] = 'Incerta', False
+            else:
+                states[window] = 'A ler', True
+        return states
+
+    def view_now(self):
+        return time.time()
+
+    def ingest_lines(self, lines: list[str], timestamp: float | None = None, diagnostics=None, window=COMBINED):
+        parsed_batch = []
+        for line in lines:
+            try:
+                decision = interpret_line(line, self.config, timestamp=timestamp, abilities=self.abilities)
+            except Exception as exc:
+                # One bad line must not discard the other lines of this scan.
+                self.note_error(f'Linha ignorada {line!r}', exc)
+                self.audit_counts['error'] += 1
+                self.audit_samples.append({'line':line, 'reason':'error', 'normalized':''})
+                continue
+            events = [replace(e, window=window) for e in decision.events]
+            parsed = [self.mark_atypical(e) for e in events if self.stats.counts(e)]
+            reason = decision.reason if parsed or not events else 'other_window'
+            moment = None
+            if reason == 'noncombat' and window != PARTY:
+                moment = self.moment_reader.read(line, timestamp or time.time(), window, self.abilities)
+                if moment:
+                    reason = moment.kind
+                    self.unsaved_moments.append(moment)
+                    self.recent_moments.append(moment)
+                    self.follow_moment(moment)
+            for e in parsed:
+                if e.kind == 'damage':
+                    self.timers.on_damage(e.target, e.timestamp)
+            self.audit_counts[reason] += 1
+            if diagnostics is not None:
+                diagnostics.append({'line': line, 'normalized': decision.normalized,
+                    'reason': reason, 'corrections': decision.corrections,
+                    'events': [{'source': e.source, 'kind': e.kind, 'amount': e.amount,
+                                'ability': e.ability, 'target': e.target,
+                                'confidence': e.confidence, 'corrections': e.corrections}
+                               for e in parsed]})
+            if parsed:
+                parsed_batch.extend(parsed)
+            elif events or moment:
+                pass  # counted from the other window, or kept as a moment
+            elif decision.reason != 'noncombat':
+                self.stats.unknown(line)
+                self.unsaved_rejected.append((timestamp or time.time(), line, decision.reason, window))
+                self.audit_samples.append({'line':line, 'reason':decision.reason,
+                                           'normalized':decision.normalized})
+            elif re.search(r'\bfor\s+\S*\d', line, re.I):
+                # Looks like a result with an amount (e.g. 'for 40 Heaith'):
+                # not counted, but it must be visible in the session record.
+                self.audit_counts['unrecognized_amount'] += 1
+                self.unsaved_rejected.append((timestamp or time.time(), line, 'unrecognized_amount', window))
+            elif is_chatter(line):
+                self.audit_counts['chatter'] += 1
+            elif window == PERSONAL:
+                # The real formats are still unknown: keep them to learn from.
+                self.unsaved_rejected.append((timestamp or time.time(), line, 'unread', window))
+                self.unread_lines.append(line)
+        for e in parsed_batch:
+            self.personal.add_event(e, *self.stats.attribute_event(e))
+        self.unsaved_events.extend(parsed_batch)
+        self.save_events()
+        self.save_moments()
+        return len(parsed_batch)
+
+    def follow_moment(self, moment):
+        now = time.time()
+        mezzes = [t for t in self.timers.active(now) if t.group == 'mez' and (t.remaining(now) or 0) > 2]
+        self.timers.on_moment(moment)
+        left = self.timers.active(now) if mezzes else []
+        ended = moment.kind in ('awaken', 'effect_end')
+        broken = next((t for t in mezzes if ended and not any(t is other for other in left)), None)
+        self.personal.add_moment(moment, self.is_mez(moment))
+        self.alerts.on_moment(moment, self.config.player_name, broken, now)
+        self.pending_redraw = True
+
+    def save_moments(self):
+        if self.unsaved_moments:
+            try:
+                self.stats.add_moments(self.unsaved_moments)
+            except sqlite3.Error as exc:
+                self.note_error('Momentos de combate por gravar', exc)  # retried with the next ones
+                return
+            self.unsaved_moments = []
+
+    def resists(self) -> list[dict]:
+        if self._resists_at != self.personal.version:
+            self._resists_at = self.personal.version
+            self._resists = resist_table(self.recent_moments, self.config.player_name)
+        return self._resists
+
+    def save_rejected(self):
+        if self.unsaved_rejected:
+            self.stats.add_rejected(self.unsaved_rejected)
+            self.unsaved_rejected = []
+
+    def save_metrics(self):
+        values = {name: getattr(self, name) for name in self.METRICS}
+        values.update({name: getattr(self.reconciler, name) for name in Reconciler.COUNTERS})
+        values['party_window'] = {name: getattr(self.party_reconciler, name) for name in Reconciler.COUNTERS}
+        values['parser_counts'] = dict(self.audit_counts)
+        values['ocr_samples_ms'] = [round(v, 1) for v in self.ocr_samples]
+        values['app_version'] = APP_VERSION
+        self.stats.set_info('metrics', values)
+
+    def load_metrics(self):
+        """Continue the counters of the recovered session."""
+        stored = self.stats.get_info('metrics')
+        if not isinstance(stored, dict):
+            return
+        def number(v):
+            return isinstance(v, (int, float)) and not isinstance(v, bool)
+        for owner, names in ((self, self.METRICS), (self.reconciler, Reconciler.COUNTERS)):
+            for name in names:
+                if number(stored.get(name)):
+                    setattr(owner, name, stored[name])
+        party = stored.get('party_window')
+        for name in Reconciler.COUNTERS:
+            if isinstance(party, dict) and number(party.get(name)):
+                setattr(self.party_reconciler, name, party[name])
+        counts, samples = stored.get('parser_counts'), stored.get('ocr_samples_ms')
+        if isinstance(counts, dict):
+            self.audit_counts.update({k: v for k, v in counts.items() if isinstance(v, int)})
+        if isinstance(samples, list):
+            self.ocr_samples = [v for v in samples if number(v)]
+
+    def is_combat_event(self, line: str) -> bool:
+        """Side-effect free check used to track which screen rows were counted.
+
+        The same rows are asked about on every reading, so answers are kept.
+        """
+        config, known = self._combat_lines
+        if config is not self.config or len(known) > 5000:
+            config, known = self._combat_lines = self.config, {}
+        if line not in known:
+            try:
+                known[line] = bool(interpret_line(line, config, timestamp=0.0).events)
+            except Exception:
+                known[line] = False
+        return known[line]
+
+    def is_whole_result(self, line: str) -> bool:
+        """Also of someone outside the party, who can be recovered later."""
+        if self.is_combat_event(line):
+            return True
+        try:
+            return interpret_line(line, self.config, timestamp=0.0).reason == 'unconfigured_actor'
+        except Exception:
+            return False
+
+    def is_known_line(self, line: str) -> bool:
+        return self.is_combat_event(line) or self.moment_reader.read(line, 0.0) is not None
+
+    def is_legible(self, row: str) -> bool:
+        """A row that is understood, or that would be with the rest of its message."""
+        return self.is_known_line(row) or any(
+            self.is_combat_event(f'{before}{row}{after}') for before, after in WRAPPED)
+
+    def mark_atypical(self, e: Event) -> Event:
+        if not self.amounts.is_atypical(e.kind, e.source, e.ability, e.amount):
+            return e
+        self.audit_counts['suspect_amount'] += 1
+        return replace(e, confidence='suspect_amount',
+                       corrections='; '.join(x for x in (e.corrections, 'valor atípico') if x))
+
+    def save_events(self) -> bool:
+        """Write accepted events. On failure keep them in memory and retry later."""
+        if not self.unsaved_events:
+            return True
+        try:
+            self.stats.add_many(self.unsaved_events)
+        except (sqlite3.Error, OSError) as exc:
+            self.note_error(f'{len(self.unsaved_events)} eventos por gravar', exc)
+            return False
+        except Exception as exc:
+            # Not a storage problem: isolate the event that cannot be stored.
+            self.note_error('Lote de eventos recusado', exc)
+            batch, self.unsaved_events = self.unsaved_events, []
+            for event in batch:
+                try:
+                    self.stats.add(event)
+                except sqlite3.Error:
+                    self.unsaved_events.append(event)
+                except Exception as single:
+                    self.note_error(f'Evento rejeitado {event.raw!r}', single)
+            return not self.unsaved_events
+        self.unsaved_events = []
+        return True
+
+    def note_error(self, what: str, exc: BaseException):
+        """Log and count a contained failure; repeated ones are logged once."""
+        self.error_count += 1
+        message = f'{what}: {type(exc).__name__}: {exc}'
+        if message != self.last_error:
+            log.error(message, exc_info=(type(exc), exc, exc.__traceback__))
+        self.last_error = message
+
+    def on_ui_error(self, exc_type, exc, tb):
+        self.note_error('Erro na interface', exc)
+        self.status.set(f'Ocorreu um erro e ficou registado em data/logs/app.log: {exc}')
+
+    def show_settings(self):
+        self.root.deiconify()
+        self.root.lift()
+        self.main_ui.show_page('definicoes')
+
+    def set_opacity(self):
+        if self.overlay:
+            self.overlay.refresh_style()
+
+    def window_visible(self) -> bool:
+        return self.root.state() not in ('iconic', 'withdrawn')
+
+    def render(self):
+        """One path for the main window and the overlay, and only for what is on screen."""
+        if not hasattr(self, 'main_ui'):
+            return
+        overlay = self.overlay if self.overlay and self.overlay.panels else None
+        window = self.window_visible()
+        if not (window or overlay):
+            return
+        self.last_render = time.time()
+        self.view = views.build(self, self.get_report())
+        if window:
+            self.main_ui.update_view(self.view)
+        if overlay:
+            overlay.render(self.view)
+            overlay.refresh_style()
+
+    def render_timers(self):
+        """Countdowns between two full updates, without touching the totals."""
+        if self.view is None or not views.show_timers(self.view, self, time.time()):
+            return
+        page = self.main_ui.pages['combate']
+        if self.main_ui.selected_page == 'combate' and self.window_visible():
+            page.show_timers(self.view)
+        if self.overlay and 'timers' in self.overlay.panels:
+            self.overlay.panels['timers'].show(self.view)
+            self.overlay.refresh_style()
+
+    def diagnostic_text(self) -> str:
+        samples = sorted(self.ocr_samples)
+        p95 = samples[min(len(samples) - 1, int(len(samples) * 0.95))] if samples else 0
+        return (f'Eventos: {self.stats.event_count} | Capturas: {self.frames} | Leituras: {self.ocr_calls} | '
+                f'Sem alteração: {self.skipped_unchanged}\n'
+                f'Tesseract médio/p95: {self.avg_ocr_ms:.0f}/{p95:.0f} ms | '
+                f'Captura: {self.avg_capture_ms:.1f} ms | Preparação: {self.avg_preparation_ms:.1f} ms\n'
+                f'Sem continuidade: {self.reconciler.uncertain_frames}, party {self.party_reconciler.uncertain_frames} | '
+                f'Fila: {self.pending_frames} | Capturas descartadas: {self.dropped_frames} | '
+                f'Espera na fila: {self.queue_wait_ms:.0f} ms\n'
+                f'Interpretar e gravar: {self.avg_parse_ms:.1f} ms | Estado: {self.capture_quality()[0]} | '
+                f'Atraso até ao ecrã: {self.last_frame_age_ms:.0f} ms\n'
+                f'Resoluções: {dict(self.audit_counts)}\n'
+                f'Releituras ignoradas: {self.reconciler.rereads_ignored} | Erros contidos: {self.error_count}'
+                f'{" | Último: " + self.last_error[:120] if self.last_error else ""}\n'
+                f'Sessão: {DB_FILE}\n'
+                f'Linhas de combate não reconhecidas: {len(self.stats.invalid)}\n'
+                + '\n'.join('  ? ' + line[:135] for line in [*self.stats.invalid[-3:], *list(self.unread_lines)[-5:]]))
+
+    def export_csv(self):
+        path = filedialog.asksaveasfilename(defaultextension='.csv',
+                                            initialfile='mnm_events_' + datetime.now().strftime('%Y%m%d_%H%M%S') + '.csv',
+                                            filetypes=[('CSV', '*.csv')])
+        if not path: return
+        self.save_record()
+        with open(path, 'w', encoding='utf-8-sig', newline='') as f:
+            writer = csv.writer(f, delimiter=';')
+            writer.writerow(['timestamp_utc_epoch', 'source', 'owner', 'kind', 'amount', 'ability', 'target', 'school', 'inferred_target', 'raw', 'source_raw', 'target_raw', 'confidence', 'normalized', 'corrections', 'pet', 'attribution', 'window'])
+            for e in self.stats.events:
+                # Single attribution path shared with the ranking, including
+                # raw names from migrated sessions and pet ownership.
+                owner, pet = self.stats.attribute_event(e)
+                writer.writerow([e.timestamp, e.source, owner or '', e.kind, e.amount,
+                                 e.ability, e.target, e.school, e.inferred_target, e.raw, e.source_raw, e.target_raw,
+                                 e.confidence, e.normalized, e.corrections, pet or '', e.attribution, e.window])
+            # Without an amount, but needed to check the reading against the game.
+            blank = [''] * 4
+            for m in self.stats.moments():
+                writer.writerow([m.timestamp, m.actor, '', m.kind, '', m.ability, m.target, '', '', m.raw, '', '',
+                                 m.certainty, *blank, m.window])
+            for _, at, line, reason, window in self.stats.rejected():
+                writer.writerow([at, '', '', 'unread', '', '', '', '', '', line, '', '', reason, *blank, window])
+        self.status.set(f'CSV exportado: {path}')
+
+    def export_diagnostic(self):
+        """Export in-memory OCR stages only on request, without recording game files."""
+        path = filedialog.asksaveasfilename(defaultextension='.json',
+             initialfile='mnm_diagnostico_' + datetime.now().strftime('%Y%m%d_%H%M%S') + '.json',
+             filetypes=[('JSON', '*.json')])
+        if not path: return
+        self.save_record()
+        payload = {'version': APP_VERSION, 'ocr_strategy': 'full-only, automatic scale',
+                   'totals': self.get_report(),
+                   'metrics': {'screenshots': self.frames, 'ocr_calls': self.ocr_calls,
+                   'roi_scans': self.roi_scans, 'full_scans': self.full_scans,
+                   'dropped': self.dropped_frames, 'uncertain': self.reconciler.uncertain_frames},
+                   'rereads_ignored': self.reconciler.rereads_ignored,
+                   'errors': {'count': self.error_count, 'last': self.last_error},
+                   'parser_counts': dict(self.audit_counts),
+                   'rejected_lines': [{'timestamp': t, 'line': line, 'reason': reason, 'window': window}
+                                      for _, t, line, reason, window in self.stats.rejected()],
+                   'moments': [{k: v for k, v in vars(m).items() if k != 'alternatives'} for m in self.stats.moments()],
+                   'windows': {'personal' if self.party_region else 'combined': self.region, 'party': self.party_region},
+                   'party_window': {name: getattr(self.party_reconciler, name) for name in Reconciler.COUNTERS},
+                   'parser_rejected_samples': list(self.audit_samples),
+                   'frames': list(self.raw_debug)}
+        Path(path).write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding='utf-8')
+        self.status.set(f'Diagnóstico exportado: {path}')
+
+    def clear_party_region(self):
+        """Back to a single window with everything."""
+        if not self.stop_worker(wait=True):
+            return
+        self.clock.pause(time.time())
+        self.party_region = None
+        self.save_preferences()
+        self.show_regions()
+        self.status.set('Leitura de uma só janela. Carrega em Iniciar leitura para continuar.')
+
+    def show_regions(self):
+        self.main_ui.pages['definicoes'].refresh()
+        self.render()
+
+    def warn_if_covered(self):
+        """The capture reads the screen, so anything on top of a window hides its text."""
+        hidden = self.overlay.check_covered() if self.overlay else {}
+        names = {TITLES[w].lower() for windows in hidden.values() for w in windows}
+        if names:
+            self.status.set(f'Aviso: o overlay tapa a {" e a ".join(sorted(names))}. O texto por baixo não é lido. '
+                            f'{self.prefs["shortcuts"]["lock"]} para o mover.')
+
+    def regions(self) -> dict[str, dict]:
+        """Reading areas by window, for capture and for the overlay layout."""
+        found = {PERSONAL if self.party_region else COMBINED: self.region, PARTY: self.party_region}
+        return {window: region for window, region in found.items() if region}
+
+    def select_region(self, window=COMBINED):
+        if not self.stop_worker(wait=True):
+            messagebox.showerror('Região OCR','A captura anterior ainda está a terminar.')
+            return
+        self.clock.pause(time.time())
+        was_hidden = self.overlay is None or self.overlay.hidden
+        if not was_hidden:
+            self.overlay.set_hidden(True)
+        self.root.withdraw()
+        win = tk.Toplevel(self.root)
+        win.attributes('-fullscreen', True)
+        win.attributes('-topmost', True)
+        win.attributes('-alpha', 0.30)
+        win.configure(bg='black')
+        canvas = tk.Canvas(win, bg='black', highlightthickness=0, cursor='cross')
+        canvas.pack(fill='both', expand=True)
+        canvas.create_text(win.winfo_screenwidth() // 2, 80, fill='white', font=('Segoe UI', 20),
+                           text=f'Desenha um retângulo à volta da {TITLES[window].lower()}. Esc cancela.')
+        start = [0, 0]
+        box = [None]
+        middle = []
+        def press(ev):
+            start[:] = [ev.x, ev.y]
+            box[0] = canvas.create_rectangle(ev.x, ev.y, ev.x, ev.y, outline='#00FFFF', width=3)
+        def move(ev):
+            if box[0]: canvas.coords(box[0], start[0], start[1], ev.x, ev.y)
+        def release(ev):
+            ox, oy = win.winfo_rootx(), win.winfo_rooty()
+            left = min(start[0], ev.x) + ox
+            top = min(start[1], ev.y) + oy
+            width, height = abs(start[0] - ev.x), abs(start[1] - ev.y)
+            if width >= 80 and height >= 40:
+                region = {'left': left, 'top': top, 'width': width, 'height': height}
+                if window == PARTY:
+                    self.party_region = region
+                else:
+                    self.region = region
+                middle[:] = [left + width // 2, top + height // 2]
+                self.region_needs_review = False
+                self.show_regions()
+                self.status.set(f'{TITLES[window]}: zona de {width} × {height} px guardada.')
+            cleanup()
+        def cleanup(_=None):
+            win.destroy()
+            self.root.update_idletasks()
+            if middle:  # our windows are out of the way: what is there is the game
+                self.prefs['game_exe'] = native.program_at(*middle) or self.prefs['game_exe']
+                self.save_preferences()
+            if not was_hidden:
+                self.overlay.set_hidden(False)
+            self.root.deiconify()
+            self.root.lift()
+        canvas.bind('<ButtonPress-1>', press)
+        canvas.bind('<B1-Motion>', move)
+        canvas.bind('<ButtonRelease-1>', release)
+        win.bind('<Escape>', cleanup)
+        win.focus_force()
+
+    def check_ocr(self):
+        try:
+            import pytesseract
+            exe = self.tesseract.get().strip().strip('"')
+            if exe: pytesseract.pytesseract.tesseract_cmd = exe
+            return str(pytesseract.get_tesseract_version())
+        except Exception as exc:
+            messagebox.showerror('Tesseract OCR',
+                                 f'Tesseract não está disponível. Instala-o e indica o caminho para tesseract.exe.\n\n{exc}')
+            return None
+
+    def clear_metrics(self):
+        self.frames = self.ocr_calls = self.skipped_unchanged = 0
+        self.avg_ocr_ms = self.avg_capture_ms = self.avg_preparation_ms = self.avg_parse_ms = 0.0
+        self.ocr_samples.clear()
+        self.dropped_frames = 0
+        self.queue_wait_ms = 0.0
+        self.pending_frames = 0
+        self.raw_debug.clear()
+        self.audit_counts.clear()
+        self.audit_samples.clear()
+        self.roi_scans = self.full_scans = 0
+        self.last_frame_age_ms = 0.0
+        self.last_drop_at = None
+        self.error_count = 0
+        self.last_error = ''
+
+    def stop_worker(self, wait=False):
+        """Stop producer+consumer before changing session identity or baseline."""
+        self.stop_signal.set()
+        if wait:
+            for thread in self.workers:
+                if thread.is_alive() and thread is not threading.current_thread():
+                    thread.join(timeout=OCR_TIMEOUT_S + 2)
+            if any(t.is_alive() for t in self.workers):
+                self.status.set('O OCR ainda está a terminar; aguarda antes de reiniciar.')
+                return False
+            # Consume the last completed OCR scans before archiving.
+            while True:
+                try:
+                    item = self.msg_queue.get_nowait()
+                except queue.Empty:
+                    break
+                if item[-1] == self.generation and item[0] == 'scan':
+                    self.process_scan_safely(item)
+        # Normally empty: the OCR worker finishes the queue before stopping.
+        # Anything left could not be read; record it explicitly as unprocessed.
+        for pending in self.frame_queues:
+            self.dropped_frames += pending.qsize()
+            if pending.qsize():
+                self.last_drop_at = time.time()
+            while not pending.empty():
+                try: pending.get_nowait()
+                except queue.Empty: break
+        self.frame_queues = []
+        self.workers = []
+        self.running_windows.clear()
+        self.generation += 1
+        self.capturing = False
+        return True
+
+    def toggle_live(self):
+        self.toggle_run()
+
+    def start_live(self, resume=True):
+        if self.capturing:
+            return True
+        if not self.region:
+            messagebox.showinfo('Zona de leitura','Escolhe primeiro a zona da janela do jogo, em Definições.')
+            return False
+        if not self.check_ocr():
+            return False
+        if not self.stop_worker(wait=True):
+            return False
+        self.reconciler.restart() # Do not recount old text on resume.
+        self.party_reconciler.restart()
+        self.timers.on_reading_gap()
+        self.window_health = {}
+        self.stop_signal=threading.Event()
+        self.capturing=True
+        self.last_ocr_wall=None
+        self.last_reconcile_state='baseline'
+        # One capture and one OCR thread per window, so a burst in the party
+        # window never delays the personal one. Within a window, order is kept.
+        for window, region in self.regions().items():
+            # Keep OCR close to live capture instead of processing a long stale queue.
+            # Any overflow is observable; skipped screenshots are not equated with lost attacks.
+            frames=queue.Queue(maxsize=3)
+            self.frame_queues.append(frames)
+            self.running_windows.add(window)
+            self.workers += [
+                threading.Thread(target=self.live_capture_loop, daemon=True,
+                    args=(self.stop_signal,self.generation,dict(region),frames,window)),
+                threading.Thread(target=self.live_ocr_loop, daemon=True,
+                    args=(self.stop_signal,self.generation,self.tesseract.get(),AUTO_PROFILE,frames,False,window))]
+        for thread in self.workers:
+            thread.start()
+        if resume:
+            self.clock.resume(time.time())
+        self.clock.save(CLOCK_FILE)
+        self.save_preferences()
+        self.show_overlay()
+        self.status.set('A ler. O texto que já estava no ecrã não conta.')
+        self.root.after(400, self.warn_if_covered)  # once the overlay is on screen
+        return True
+
+    def live_capture_loop(self, stop, generation, region, frames, window=COMBINED):
+        """Capture independently of Tesseract, preserving changed frames in order.
+
+        The 8 Hz capture does not mean OCR can process 8 images/sec. Overflow
+        is reported explicitly; it must not silently invent event completeness.
+        """
+        try:
+            from mss import mss
+            from PIL import Image
+            detector = FrameChangeDetector()
+            failures = 0
+            while not stop.is_set():
+                try:
+                    # A new MSS handle after each failure: screen handles become
+                    # invalid after a lock screen or a resolution change.
+                    with mss() as capture:
+                        while not stop.is_set():
+                            start = time.perf_counter()
+                            shot = capture.grab(region)
+                            failures = 0
+                            pil = Image.frombytes('RGB', shot.size, shot.bgra, 'raw', 'BGRX')
+                            capture_ms = (time.perf_counter() - start) * 1000
+                            self.queue_frame(pil, capture_ms, detector, frames, generation, window)
+                            stop.wait(max(0.02, 0.125 - (time.perf_counter() - start)))
+                except Exception as exc:
+                    failures += 1
+                    if failures >= MAX_CAPTURE_FAILURES:
+                        raise
+                    if failures == 1:
+                        self.msg_queue.put(('worker_warning', 'Falha na captura do ecrã', exc, generation))
+                    stop.wait(0.5)
+        except Exception as exc:
+            self.msg_queue.put(('error', f'Captura: {exc}', generation))
+
+    def queue_frame(self, pil, capture_ms, detector, frames, generation, window=COMBINED):
+        changed, check_ms, ratio = detector.check(pil)
+        dropped = 0
+        # A line that stops moving would be read only once. More looks at the same
+        # screen, spaced out, let it be confirmed or corrected. They cost nothing
+        # once every row is confirmed.
+        now = time.perf_counter()
+        if changed:
+            detector.rereads, detector.reread_at = MAX_REREADS, now + REREAD_EVERY_S
+        again = not changed and detector.rereads > 0 and now >= detector.reread_at and frames.empty()
+        if again:
+            detector.rereads -= 1
+            detector.reread_at = now + REREAD_EVERY_S
+        if changed or again:
+            item = (pil, time.time(), capture_ms, check_ms, ratio, time.perf_counter())
+            try:
+                frames.put_nowait(item)
+            except queue.Full:
+                # Prefer the most recent visual states, but report the lost one.
+                try:
+                    frames.get_nowait()
+                    dropped = 1
+                except queue.Empty:
+                    pass  # the OCR thread has just made room
+                frames.put_nowait(item)
+        self.msg_queue.put(('capture', changed, capture_ms, dropped, frames.qsize(), window, generation))
+
+    def live_ocr_loop(self, stop, generation, exe, profile, frames, incremental, window=COMBINED):
+        """Single OCR consumer per window, so frames are interpreted in capture order."""
+        reader = None
+        try:
+            reader = OCRReader(exe, profile, detect_unchanged=False, incremental=incremental, reuse_rows=True,
+                               legible=self.is_legible)
+            failures = 0
+            # After a stop, finish the last screenshots already taken: they hold
+            # the final attacks before the pause.
+            while not (stop.is_set() and frames.empty()):
+                try:
+                    image, timestamp, capture_ms, check_ms, ratio, queued_at = frames.get(timeout=0.2)
+                except queue.Empty:
+                    continue
+                wait_ms = (time.perf_counter() - queued_at) * 1000
+                try:
+                    result = reader.scan(image, capture_ms=capture_ms)
+                except Exception as exc:
+                    failures += 1
+                    if failures >= MAX_OCR_FAILURES:
+                        raise
+                    if stop.is_set():
+                        break  # do not make a pause wait for a hung Tesseract
+                    self.msg_queue.put(('worker_warning', 'Falha numa leitura OCR', exc, generation))
+                    continue
+                failures = 0
+                if reader.memory.whole:
+                    # Rows cannot be told apart, so every look costs a full reading:
+                    # rest as long as it took and go on with the latest screenshot.
+                    stop.wait(min(2.0, result.tesseract_ms / 1000))
+                    while frames.qsize() > 1:
+                        frames.get_nowait()
+                if result.lines is None:
+                    self.msg_queue.put(('unchanged', window, generation))
+                    continue
+                result.check_ms = check_ms
+                result.changed_pixels = ratio
+                self.msg_queue.put(('scan', result, timestamp, wait_ms, window, generation))
+        except Exception as exc:
+            self.msg_queue.put(('error', f'OCR: {exc}', generation))
+        finally:
+            if reader is not None:
+                reader.close()
+            self.msg_queue.put(('stopped', window, generation))
+
+    def process_scan_safely(self, item):
+        try:
+            self.process_scan(item[1], item[2], item[3], item[4])
+        except Exception as exc:
+            self.note_error('Leitura ignorada', exc)
+
+    def note_health(self, window, **values):
+        """With two windows the indicators show the worse of them."""
+        self.window_health.setdefault(window, {}).update(values)
+        both = self.window_health.values()
+        for name in values:
+            seen = [h[name] for h in both if name in h]
+            if name == 'last_reconcile_state':
+                worse = next((v for v in seen if v.startswith(('uncertain', 'rebaseline'))), values[name])
+            else:
+                worse = min(seen) if name == 'last_ocr_wall' else max(seen)
+            setattr(self, name, worse)
+
+    def process_scan(self, scan, timestamp, wait_ms, window=COMBINED):
+        reconciler = self.party_reconciler if window == PARTY else self.reconciler
+        self.queue_wait_ms += (wait_ms - self.queue_wait_ms) / (self.ocr_calls + 1)
+        self.note_health(window, last_frame_age_ms=max(0.0, (time.time()-timestamp)*1000),
+                         last_ocr_wall=time.time())
+        lines = join_wrapped(scan.lines or [], self.is_whole_result,
+                             lambda line: self.is_whole_result(line) or self.is_known_line(line))
+        latency_ms = scan.tesseract_ms
+        prep_ms = scan.preparation_ms
+        self.ocr_calls += 1
+        self.avg_ocr_ms += (latency_ms - self.avg_ocr_ms) / self.ocr_calls
+        self.avg_preparation_ms += (prep_ms - self.avg_preparation_ms) / self.ocr_calls
+        self.ocr_samples.append(latency_ms)
+        if len(self.ocr_samples) > 300:
+            self.ocr_samples.pop(0)
+        t0 = time.perf_counter()
+        if scan.is_delta:
+            new_lines, quality = reconciler.feed_delta(lines, scan.scroll_px)
+            self.roi_scans += 1
+        else:
+            new_lines, quality = reconciler.feed(lines)
+            self.full_scans += 1
+        self.note_health(window, last_reconcile_state=quality)
+        if window != PARTY and quality in ('uncertain-no-overlap', 'rebaseline-after-loss'):
+            self.timers.on_reading_gap()
+        decisions = []
+        conflicts = list(reconciler.conflicts)
+        count = self.ingest_lines(new_lines, timestamp=timestamp, diagnostics=decisions, window=window)
+        for counted, reading in conflicts:
+            self.audit_counts['uncertain_amount'] += 1
+            try:
+                self.stats.flag_amount(counted, reading)
+            except sqlite3.Error as exc:
+                self.note_error('Releitura por assinalar', exc)
+        for counted, better in reconciler.corrections:
+            self.correct_amount(counted, better)
+        # Includes baseline, rejected and uncertain OCR lines so the stage
+        # that lost a skill can be identified after the session.
+        self.raw_debug.append({'timestamp': timestamp, 'window': window, 'state': quality,
+            'ocr_ms': latency_ms, 'strategy': ('roi' if scan.is_delta else 'full'),
+            'scroll_px': scan.scroll_px, 'ocr_raw_lines': lines,
+            'new_lines': new_lines, 'conflicts': conflicts,
+            'corrected': list(reconciler.corrections), 'decisions': decisions})
+        duration_ms = (time.perf_counter() - t0) * 1000
+        self.avg_parse_ms += (duration_ms - self.avg_parse_ms) / self.ocr_calls
+        if count:
+            self.pending_redraw = True
+            self.status.set(f'A ler. {fmt_number(self.stats.event_count)} resultados nesta sessão.')
+        elif quality == 'uncertain-no-overlap':
+            self.status.set('A leitura perdeu a continuidade. Esta imagem não conta, para não repetir resultados.')
+
+    def correct_amount(self, counted: str, better: str):
+        """Most readings of a line on screen show another amount."""
+        events = interpret_line(better, self.config, timestamp=0.0).events
+        if len(events) != 1 or not self.save_events():
+            return
+        try:
+            before = self.stats.correct_amount(counted, events[0].amount, better)
+        except sqlite3.Error as exc:
+            self.note_error('Valor por corrigir', exc)
+            return
+        if before:
+            self.personal.correct(before, *self.stats.attribute_event(before), events[0].amount)
+            self.audit_counts['corrected_amount'] += 1
+            self.pending_redraw = True
+
+    def poll(self):
+        """Periodic UI tick. The next one is ALWAYS scheduled, whatever fails."""
+        if self._closing:
+            return
+        try:
+            for task in (self.drain_messages, self.save_events, self.refresh_if_due, self.run_shortcuts,
+                         self.follow_game, self.save_state_if_due, self.updater.poll):
+                try:
+                    task()
+                except Exception as exc:
+                    self.note_error(f'Falha em {task.__name__}', exc)
+        finally:
+            if not self._closing:
+                self.poll_job = self.root.after(100, self.poll)
+
+    def drain_messages(self):
+        processed = 0
+        while processed < 50:
+            try: item = self.msg_queue.get_nowait()
+            except queue.Empty: break
+            processed += 1
+            kind = item[0]
+            if item[-1] != self.generation:
+                continue
+            if kind == 'error':
+                self.stop_signal.set()
+                self.capturing = False
+                self.clock.pause(time.time())
+                self.status.set('Erro: ' + item[1])
+                log.error('Captura terminada: %s', item[1])
+            elif kind == 'worker_warning':
+                self.note_error(item[1], item[2])
+                self.status.set(f'Aviso: {item[1]}; a tentar de novo.')
+            elif kind == 'stopped':
+                self.running_windows.discard(item[1])
+                if not self.running_windows:
+                    self.capturing = False
+                    self.clock.pause(time.time())
+            elif kind == 'unchanged':
+                self.note_health(item[1], last_ocr_wall=time.time(), last_frame_age_ms=0.0)
+            elif kind == 'capture':
+                _, changed, capture_ms, dropped, pending, window, _generation = item
+                self.frames += 1
+                self.dropped_frames += dropped
+                if dropped: self.last_drop_at = time.time()
+                self.note_health(window, pending_frames=pending)
+                self.avg_capture_ms += (capture_ms - self.avg_capture_ms) / self.frames
+                if not changed:
+                    self.skipped_unchanged += 1
+                    if pending == 0 and self.last_ocr_wall:
+                        self.note_health(window, last_ocr_wall=time.time())  # nothing new on screen is not stale data
+            elif kind == 'scan':
+                self.process_scan_safely(item)
+
+    def refresh_if_due(self):
+        # Show accepted combat events promptly; refresh idle diagnostics less often.
+        elapsed = time.time() - self.last_render
+        if (self.pending_redraw and elapsed >= 0.2) or elapsed >= 1.0:
+            self.pending_redraw = False
+            self.last_render = time.time()
+            self.render()
+        else:
+            self.render_timers()
+
+    def follow_game(self):
+        """Optional: the overlay leaves the screen with the game."""
+        if not self.overlay or time.time() - self._front_checked < 0.5:
+            return
+        self._front_checked = time.time()
+        game, behind = self.prefs['game_exe'], False
+        if self.prefs['only_with_game'] and game:
+            front = native.program_in_front()
+            behind = bool(front) and front not in (game, 'python.exe', 'pythonw.exe', native.OWN_PROGRAM)
+        if behind != self.overlay.behind:
+            self.overlay.behind = behind
+            self.overlay.refresh_style()
+
+    def save_state_if_due(self):
+        if time.time() - self._last_clock_save > 15.0:
+            self._last_clock_save = time.time()  # a locked file is retried in 15 s
+            self.clock.save(CLOCK_FILE)
+            self.abilities.save()
+            self.save_record()
+
+    def save_record(self):
+        """Technical record of the session; a failure never stops the counting."""
+        try:
+            self.save_rejected()
+            if self.stats.event_count or self.ocr_calls:
+                self.save_metrics()
+        except sqlite3.Error as exc:
+            self.note_error('Registo técnico por gravar', exc)
+
+    def close(self):
+        if not self.stop_worker(wait=True):
+            messagebox.showerror('A terminar','A captura ainda está a terminar; tenta fechar novamente.')
+            return
+        if not self.save_events() and not messagebox.askyesno('Eventos por gravar',
+                f'{len(self.unsaved_events)} eventos não foram gravados e perdem-se ao fechar.\n\n'
+                f'{self.last_error}\n\nFechar mesmo assim?'):
+            return
+        self._closing = True
+        if self.poll_job is not None:
+            try:
+                self.root.after_cancel(self.poll_job)
+            except tk.TclError:
+                pass
+            self.poll_job = None
+        for job in (self._preferences_job, self._notice_job):
+            if job is not None:
+                self.root.after_cancel(job)
+        self.shortcuts.stop()
+        self.clock.pause(time.time())
+        for save in (lambda: self.config.save(CONFIG_FILE), lambda: self.clock.save(CLOCK_FILE),
+                     self.abilities.save, self.save_preferences, self.save_record, self.stats.close):
+            try:  # one file that cannot be written must not block the others
+                save()
+            except Exception as exc:
+                self.note_error('Falha ao guardar ao fechar', exc)
+        if self.overlay:
+            self.overlay.destroy()
+        self.root.destroy()
+
+
+def set_icon(root):
+    try:
+        root.iconbitmap(default=str(places.ICON))
+    except tk.TclError:
+        pass  # only Windows reads .ico
+
+
+if __name__ == '__main__':
+    native.use_real_pixels()
+    native.let_the_game_go_first()
+    root = tk.Tk()
+    set_icon(root)
+    if places.INSTALLED and not old_data.has_data(DATA):
+        if not ask_for_old_data(root, lambda: old_data.search(old_data.usual_places()), old_data.inspect,
+                                lambda folder: old_data.bring(folder, DATA)):
+            root.destroy()
+            raise SystemExit(0)
+    setup_logging(DATA / 'logs')
+    lock = InstanceLock(LOCK_FILE)
+    try:
+        if not lock.acquire():
+            root.withdraw()
+            messagebox.showwarning(APP_NAME, 'A aplicação já está aberta com estes dados.')
+            raise SystemExit(0)
+        app = App(root)
+    except (OSError, sqlite3.Error, NewerDatabase) as exc:
+        log.exception('A aplicação não abriu')
+        root.withdraw()
+        messagebox.showerror(APP_NAME, f'Não foi possível abrir os dados. Nada foi alterado.\n\n{exc}')
+        raise SystemExit(1)
+    root.mainloop()
+    lock.release()
+    app.updater.hand_over()

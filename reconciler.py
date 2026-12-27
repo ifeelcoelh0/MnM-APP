@@ -1,0 +1,315 @@
+"""Ordered line reconciliation for consecutive scrolling OCR screenshots.
+
+LCS anchors tolerate OCR junk rows, one or two corrupt lines, and small line
+readout changes. No overlap -> no counting, because it might be old history.
+
+Every visible row carries its own state between screenshots. A row that was
+already counted is never counted again, even when OCR reads another number on
+the next screenshot; a row that was illegible can still be counted once, when
+it finally becomes readable. Each reading of a counted row is a vote: when
+another amount gets more votes than the counted one, it is reported as a
+correction of that same result.
+"""
+from __future__ import annotations
+from dataclasses import dataclass, field
+import re
+from difflib import SequenceMatcher
+
+REREAD_SIMILARITY = 0.80
+SAME_RESULT = 0.90  # to correct an amount: below this it can be another ability or target
+
+
+def normalize(s):
+    s = re.sub(r'\s+', ' ', s.strip().casefold().replace('’', "'"))
+    s = re.sub(r'[|—–~\s]+$', '', s)
+    return s.rstrip('.! ')
+
+
+def compatible(a, b):
+    a, b = normalize(a), normalize(b)
+    if a == b:
+        return True
+    # Do not align two attacks with different amounts: they can be distinct events.
+    if re.findall(r'\d+', a) != re.findall(r'\d+', b):
+        return False
+    if min(len(a), len(b)) < 28:
+        return False
+    return SequenceMatcher(None, a, b, autojunk=False).ratio() >= 0.945
+
+
+def similarity_without_digits(a, b):
+    """How alike two readings are when their numbers are ignored (0 to 1)."""
+    a, b = (re.sub(r'[\d,]+', '#', normalize(s)) for s in (a, b))
+    return SequenceMatcher(None, a, b, autojunk=False).ratio()
+
+
+def shown_amount(s):
+    """The number after 'for'; ranks and '(9 absorbed)' are not the amount."""
+    found = re.search(r'\bfor\s*([\d,]+)', s, re.I)
+    return found.group(1).replace(',', '') if found else re.findall(r'\d+', s)
+
+
+# A row that ends like this is a whole message, even when it was badly read.
+# The amount and the kind are there; only the last word of the message is missing.
+ONLY_DAMAGE_MISSING = re.compile(r"\bfor \d[\d,]* points? of (?!health$)[a-z]{3,}$", re.I)
+COMPLETE = re.compile(r"[.!?]\W*$|\bdamage\W*$", re.I)
+
+
+def join_wrapped(rows, countable, known=None):
+    """One line per message: the game breaks a long one into two or three rows.
+
+    Rows are joined only when none of them says anything alone and together
+    they are a combat result. When 'Damage.' was not read, or is not on screen,
+    the first row still has everything and counts the same.
+    """
+    known = known or countable
+    lines, i = [], 0
+    while i < len(rows):
+        size = 1
+        if not known(rows[i]):
+            for n in (2, 3):
+                part = rows[i:i + n]
+                if len(part) < n or known(part[-1]) or COMPLETE.search(part[-2]):
+                    break
+                if countable(' '.join(part)):
+                    size = n
+                    break
+        line = ' '.join(rows[i:i + size])
+        if size == 1 and ONLY_DAMAGE_MISSING.search(line) and countable(f'{line} Damage.'):
+            line += ' Damage.'
+        lines.append(line)
+        i += size
+    return lines
+
+
+def ordered_anchors(old, new):
+    """Longest compatible subsequence; skips OCR noise/reordered occasional rows.
+
+    Repeated identical attacks allow several equally long answers. The log moves
+    as one block, so the answer that agrees with the dominant scroll wins.
+    """
+    n, m = len(old), len(new)
+    matches = [[compatible(old[i], new[j]) for j in range(m)] for i in range(n)]
+    shifts = [sum(matches[j + s][j] for j in range(min(m, n - s))) for s in range(n)]
+    scroll = max(range(n), key=lambda s: (shifts[s], s), default=0)
+    unit = n + m + 1  # one more anchor always outweighs any scroll agreement
+
+    def value(i, j):
+        return unit + (i - j == scroll)
+
+    dp = [[0] * (m + 1) for _ in range(n + 1)]
+    for i in range(n - 1, -1, -1):
+        for j in range(m - 1, -1, -1):
+            dp[i][j] = max(dp[i + 1][j], dp[i][j + 1])
+            if matches[i][j]:
+                dp[i][j] = max(dp[i][j], value(i, j) + dp[i + 1][j + 1])
+    pairs = []
+    i = j = 0
+    while i < n and j < m:
+        if dp[i][j] == dp[i + 1][j]:
+            i += 1  # rows leave the screen from the top
+        elif matches[i][j] and dp[i][j] == value(i, j) + dp[i + 1][j + 1]:
+            pairs.append((i, j))
+            i += 1
+            j += 1
+        else:
+            j += 1
+    return pairs
+
+
+@dataclass
+class Row:
+    text: str
+    settled: bool = False  # already counted, or old history that must not count
+    counted: str = ''      # the exact reading that was counted, if any
+    disputed: bool = False  # a later reading showed a different number
+    votes: dict = field(default_factory=dict)  # amount -> number of readings
+
+
+class Reconciler:
+    """`countable(line)` says whether a reading yields a combat event."""
+    def __init__(self, countable=None):
+        self.countable = countable or (lambda line: True)
+        self._rows: list[Row] = []
+        self.initialized = False
+        self.uncertain_frames = 0
+        self.matched_frames = 0
+        self.baselines = 0
+        self.rereads_ignored = 0
+        self.conflicts: list[tuple[str, str]] = []  # (counted, new reading), last feed only
+        self.corrections: list[tuple[str, str]] = []  # (counted, better reading), last feed only
+        self._consecutive_uncertain = self._consecutive_unclear = 0
+
+    @property
+    def previous(self) -> list[str]:
+        return [row.text for row in self._rows]
+
+    COUNTERS = ('uncertain_frames', 'matched_frames', 'baselines', 'rereads_ignored')
+
+    def settle_visible(self):
+        """Whatever is on screen now was already dealt with elsewhere."""
+        for row in self._rows:
+            row.settled = True
+
+    def restart(self):
+        """Resume after a pause: new reference, same session counters."""
+        self._rows = []
+        self.initialized = False
+        self.conflicts = []
+        self._consecutive_uncertain = self._consecutive_unclear = 0
+
+    def reset(self):
+        self.restart()
+        self.uncertain_frames = 0
+        self.matched_frames = 0
+        self.baselines = 0
+        self.rereads_ignored = 0
+
+    def feed_delta(self, current: list[str], pixel_scroll: int) -> tuple[list[str], str]:
+        """Fail closed until visual line-ID tracking is independently validated.
+
+        A cropped OCR strip and a pixel distance alone cannot tell old anchors
+        from repeated new attacks. This API MUST NOT return countable lines or
+        mutate the last confirmed baseline. Live capture uses full-frame OCR.
+        """
+        self.conflicts = []
+        self.uncertain_frames += 1
+        return [], 'uncertain-incremental'
+
+    def _baseline(self, current):
+        self._rows = [Row(text, settled=True) for text in current]
+        self.baselines += 1
+
+    def _pair_gap(self, old_ids, new_ids, current, from_end=False):
+        """Match unanchored old rows with their rereads, in screen order.
+
+        1. Readings that agree once numbers are ignored; the earliest wins ties,
+           because known rows always stand above new ones.
+        2. What is left over between those, by position: the same screen row
+           read as garbage. Two *valid but different* events are never paired.
+        """
+        old, new = self._rows, current
+        n, m = len(old_ids), len(new_ids)
+        if not n or not m:
+            return []
+        alike = [[any(similarity_without_digits(known, new[j]) >= REREAD_SIMILARITY
+                      for known in {old[i].text, old[i].counted} if known)
+                  for j in new_ids] for i in old_ids]
+        best = [[0] * (m + 1) for _ in range(n + 1)]
+        for a in range(n - 1, -1, -1):
+            for b in range(m - 1, -1, -1):
+                best[a][b] = max(best[a + 1][b], best[a][b + 1])
+                if alike[a][b]:
+                    best[a][b] = max(best[a][b], 1 + best[a + 1][b + 1])
+        similar = []
+        a = b = 0
+        while a < n and b < m:
+            if alike[a][b] and best[a][b] == 1 + best[a + 1][b + 1]:
+                similar.append((a, b))
+                a += 1
+                b += 1
+            elif best[a][b] == best[a + 1][b]:
+                a += 1
+            else:
+                b += 1
+        pairs = [(old_ids[a], new_ids[b]) for a, b in similar]
+        start_a = start_b = 0
+        for a, b in similar + [(n, m)]:
+            left, right = old_ids[start_a:a], new_ids[start_b:b]
+            if from_end:
+                left, right = left[::-1], right[::-1]
+            for i, j in zip(left, right):
+                if not (old[i].counted and self.countable(new[j])):
+                    pairs.append((i, j))
+            start_a, start_b = a + 1, b + 1
+        return pairs
+
+    def _link(self, anchors, current) -> dict[int, int]:
+        """New row -> the same row in the last screenshot."""
+        links = dict((j, i) for i, j in anchors)
+        bounds = [(-1, -1)] + anchors + [(len(self._rows), len(current))]
+        for number, ((i0, j0), (i1, j1)) in enumerate(zip(bounds, bounds[1:])):
+            for i, j in self._pair_gap(list(range(i0 + 1, i1)), list(range(j0 + 1, j1)),
+                                       current, from_end=(number == 0)):
+                links[j] = i
+        return links
+
+    def _advance(self, anchors, links, current):
+        """Carry row state into the new screenshot; return lines to interpret."""
+        last_anchor = anchors[-1][1]
+        rows, fresh = [], []
+        for j, text in enumerate(current):
+            if j in links:
+                before = self._rows[links[j]]
+                row = Row(text, before.settled, before.counted, before.disputed, before.votes)
+                if not row.settled and self.countable(text):
+                    # Illegible until now, never counted: count it exactly once.
+                    row.settled, row.counted = True, text
+                    fresh.append(text)
+                elif j > last_anchor and row.settled:
+                    self.rereads_ignored += 1
+                # Another ability or target: the row was not matched well, so it
+                # says nothing about the amount that was counted.
+                if (row.counted and self.countable(text) and
+                        similarity_without_digits(text, row.counted) >= SAME_RESULT):
+                    if not row.disputed and shown_amount(text) != shown_amount(row.counted):
+                        row.disputed = True
+                        self.conflicts.append((row.counted, text))
+                    self._vote(row, text)
+            elif j > last_anchor:
+                fresh.append(text)
+                counts = self.countable(text)
+                row = Row(text, counts, text if counts else '')
+                if counts:
+                    self._vote(row, text)
+            else:
+                # Appeared between known rows: cannot prove it was never counted.
+                row = Row(text, settled=True)
+            rows.append(row)
+        self._rows = rows
+        return fresh
+
+    def _vote(self, row, text):
+        """Two readings, and more than the counted amount got, change it."""
+        seen, counted = shown_amount(text), shown_amount(row.counted)
+        if not (isinstance(seen, str) and isinstance(counted, str)):
+            return  # a miss, a resist...: there is no amount to correct
+        row.votes[seen] = row.votes.get(seen, 0) + 1
+        if row.votes[seen] >= 2 and row.votes[seen] > row.votes.get(counted, 0) and seen != counted:
+            self.corrections.append((row.counted, text))
+            row.counted = text
+
+    def feed(self, current: list[str]) -> tuple[list[str], str]:
+        self.conflicts, self.corrections = [], []
+        current = [x.strip() for x in current if x.strip()]
+        if not current:
+            return [], 'empty'
+        if not self.initialized or not self._rows:
+            self.initialized = True
+            self._baseline(current)
+            return [], 'baseline'
+        old, old_rows = self.previous, self._rows
+        pairs = ordered_anchors(old, current)
+        threshold = 1 if min(len(old), len(current)) <= 3 else max(2, int(min(len(old), len(current)) * 0.30))
+        if (len(pairs) < threshold or pairs[-1][0] < len(old) - 5):
+            self.uncertain_frames += 1
+            self._consecutive_uncertain += 1
+            # Preserve the last CONFIRMED frame for two more attempts. One
+            # malformed OCR scan should not replace the tracking baseline.
+            if self._consecutive_uncertain >= 3:
+                self._baseline(current)
+                self._consecutive_uncertain = 0
+                return [], 'rebaseline-after-loss'
+            return [], 'uncertain-no-overlap'
+        self._consecutive_uncertain = 0
+        links = self._link(pairs, current)
+        kept = set(links.values())
+        if self._consecutive_unclear < 2 and any(
+                row.counted and i not in kept for i, row in enumerate(old_rows) if i > pairs[-1][0]):
+            # The newest lines cannot leave the bottom of the log: they were
+            # badly separated in this image. Forgetting them would count them twice.
+            self._consecutive_unclear += 1
+            return [], 'unclear'
+        self._consecutive_unclear = 0
+        self.matched_frames += 1
+        return self._advance(pairs, links, current), 'matched'
