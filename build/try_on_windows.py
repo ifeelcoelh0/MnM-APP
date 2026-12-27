@@ -5,8 +5,10 @@
 It installs and removes the app for the current user: never run it on a
 computer where the app is in use.
 """
+import base64
 import ctypes
 from ctypes import wintypes as w
+import io
 import json
 import os
 from pathlib import Path
@@ -22,6 +24,7 @@ APP = LOCAL / 'Programs' / 'MnM Companion'
 EXE = APP / 'MnM Companion.exe'
 DATA = LOCAL / 'MnM Companion' / 'data'
 NAME = 'MnM_Companion_Instalador.exe'
+RUNNING = []
 user32 = ctypes.windll.user32
 user32.FindWindowW.restype = w.HWND
 user32.SendMessageW.argtypes = user32.PostMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
@@ -52,11 +55,18 @@ def wait(what, condition, seconds=40):
             return value
         time.sleep(0.25)
     shoot('falha')
+    crash = DATA.parent / 'falha.txt'
+    print(crash.read_text('utf-8') if crash.exists() else 'sem falha.txt')
+    print('processo:', RUNNING and RUNNING[0].poll())
     raise SystemExit(f'FALHOU: {what}; janelas: {list(windows())}')
 
 
 def shoot(name):
-    ImageGrab.grab().save(SHOTS / f'{name}.png')
+    image = ImageGrab.grab()
+    image.save(SHOTS / f'{name}.png')
+    small = io.BytesIO()  # also in the log, for whoever cannot download files from GitHub
+    image.convert('RGB').save(small, 'JPEG', quality=60)
+    print(f'IMAGEM {name} {base64.b64encode(small.getvalue()).decode()}', flush=True)
 
 
 def press(handle, *keys):
@@ -122,7 +132,7 @@ Path(sys.argv[1]).write_text("\\n".join(found))
     assert text.splitlines() == ['Grolm slashes a bat for 157 points of damage. [0]', 'Grolm slashes a bat for 157 points of damage. [9]'], text
     print('ok   Tesseract incluído, carregado e como programa', flush=True)
 
-    subprocess.Popen([EXE])
+    RUNNING.append(subprocess.Popen([EXE]))
     handle = wait('pergunta pelo histórico', titled('M&M Companion'))
     time.sleep(4)
     shoot('1-historico')

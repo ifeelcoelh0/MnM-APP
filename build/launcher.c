@@ -28,7 +28,7 @@ int WINAPI WinMain(HINSTANCE self, HINSTANCE previous, LPSTR line, int show) {
         CreateMutexW(NULL, FALSE, L"MnMCompanionAberta");  /* the installer waits for this */
         SetCurrentDirectoryW(folder);
         wcscpy(path, folder);
-        wcscat(path, L"\\app\\app.py");
+        wcscat(path, L"\\app\\arranque.py");
         app[0] = args[0]; app[1] = path; app[2] = NULL;
         args = app;
         count = 2;
