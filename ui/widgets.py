@@ -271,7 +271,7 @@ class TimerRows(Rows):
 class TableRows(Rows):
     """(name, number, number, number); a heading has True at the end."""
     ROW, GAP = 21, 3
-    ENDS = (0.64, 0.82, 1.0)  # right edge of each column of numbers
+    ENDS = (0.61, 0.8, 1.0)  # right edge of each column of numbers
 
     def create_row(self):
         return (self.create_text(0, 0, anchor='nw'), *(self.create_text(0, 0, anchor='ne') for _ in self.ENDS))

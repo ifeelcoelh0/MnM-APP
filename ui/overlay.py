@@ -16,7 +16,7 @@ from .view import details
 from .widgets import IconButton, RankRows, TableRows, TimerRows, fit, set_text, wrap_to_width
 
 WIDTH = 350
-SIZES = {'Small': 0.85, 'Medium': 1.0, 'Large': 1.25}
+SIZES = {'Small': 0.9, 'Medium': 1.0, 'Large': 1.25}
 LEVELS = CHOICES['overlay_level'][0]
 MINIMIZED, NORMAL, EXPANDED = LEVELS
 MAX_TIMERS = {NORMAL: 6, EXPANDED: 4}
