@@ -20,7 +20,7 @@ Your history and settings are in `%LOCALAPPDATA%\MnM Companion\data`. Neither up
 
 ## First use
 
-1. **Group**: write the name of your character, choose the class, add the party and set the owner of each pet.
+1. **Group**: write the name of your character, choose the class, and add the party and its pets. You can also leave the party to the app: while it reads, a bar at the top suggests who is in it, their classes and pets, and one click adds them.
 2. **Settings → Game windows**: choose the area of the personal window and of the party window. Include only the text, without the scroll bar.
 3. **Test the reading**: check that the text matches the image.
 4. **Start reading**. Text that was already on screen does not count. The overlay appears.
@@ -43,7 +43,7 @@ A small bar that you can always click. Everything under it lets your clicks thro
 | --- | --- |
 | **Combat** | DPS, healing, damage taken, timers, resists, damage by attack and party ranking. The order depends on the class |
 | **Group** | Character, party, classes, pets and correction of the current session |
-| **Sessions** | Current and saved sessions, CSV export |
+| **Sessions** | Current and saved sessions; **Export as CSV** exports the one selected |
 | **Settings** | Areas, overlay, alerts, counting, shortcuts, abilities and diagnostic |
 
 ## What counts from each window

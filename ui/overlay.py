@@ -301,7 +301,7 @@ class Overlay:
         if app.capturing and alone and view.next_timer:
             clock, ability, target, low = view.next_timer
             return f'{clock}  {ability}: {target}', t.WARN if low else t.INK
-        return text, t.MUTED if fine or not app.capturing else t.WARN
+        return text, t.MUTED if fine or not (app.capturing or app.stopped_by) else t.WARN
 
     def show_line(self):
         if self.bar is not None and self.app.view is not None:

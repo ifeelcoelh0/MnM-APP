@@ -1,4 +1,4 @@
-"""M&M Party Meter v0.8.2 — contextual combat interpretation and durable statistics.
+"""Contextual interpretation of combat text, and durable statistics.
 
 No inferred numerical damage: Event keeps raw OCR, normalized reading and
 provenance so a session can be audited without losing its original evidence.
@@ -154,6 +154,13 @@ class PartyConfig:
         """Restrict fuzzy attacker correction to *configured* actors."""
         return self.resolve(name) or unique_name_match(name, self.members + list(self.pets))
 
+    def lost_apostrophe(self, token: str) -> str | None:
+        """'Grolms' for 'Grolm's': a configured name with an 's' too many."""
+        if token[-1:].casefold() != 's' or self.resolve(token):
+            return None  # somebody can really be called Grolms
+        by_name = {n.casefold(): n for n in self.members + list(self.pets)}
+        return by_name.get(token[:-1].casefold())
+
     def owner(self, actor: str) -> str | None:
         canonical = self.resolve_ocr_actor(actor)
         if canonical is None:
@@ -207,6 +214,9 @@ def _identity_and_ability(subject: str, config: PartyConfig):
         actor = config.resolve_ocr_actor(m.group(1))
         if actor:
             return actor, m.group(2).strip(), m.group(1)
+    first, _, ability = subject.partition(' ')
+    if ability and (actor := config.lost_apostrophe(first)):
+        return actor, ability.strip(), first
     actor = config.resolve_ocr_actor(subject)
     return (actor, '', subject) if actor else (None, '', '')
 
@@ -238,7 +248,11 @@ def _action_head(head: str, config: PartyConfig):
             if not m:
                 return None
             actor_raw, remainder = m.group(1), m.group(2)
-        actor = config.resolve_ocr_actor(actor_raw)
+            # 'Grolms Holy Strike hits a cat': an ability between name and verb.
+            if re.match(r'(?!hits?\s)\S.*?\shits?\s', remainder, re.I):
+                actor = config.lost_apostrophe(actor_raw)
+                spell = actor is not None
+        actor = actor or config.resolve_ocr_actor(actor_raw)
     if not actor:
         return None
     if spell:
@@ -308,6 +322,7 @@ def normalize_combat_text(text: str) -> str:
     """
     text = re.sub(r'(?<=[a-z])\.(?=[a-z])', ' ', text)  # 'hits.a wolf': a speck of the background
     text = re.sub(r'\bfor(?=[0-9][0-9,]*\s+[A-Za-z])', 'for ', text)  # 'for71 points': only the space is missing
+    text = re.sub(r'(?<=[A-Za-z])["“”‘`´](?=s\s)', "'", text)  # 'Grolm"s Rend'
     return re.sub(r"^[|«‘\s]+(?=(?:You\b|Your\b|[A-Za-z][\w'-]+\b))", "", text)
 
 
@@ -347,7 +362,7 @@ def interpret_line(line: str, config: PartyConfig, timestamp: float | None = Non
             amount, problem = parse_amount(heal['amount'])
             if amount is None:
                 status = 'invalid_number'
-                all_fixes.append(f'valor rejeitado: {problem}')
+                all_fixes.append(f'rejected amount: {problem}')
                 continue
             m = HEAL_HEAD.fullmatch(head)
             if m:
@@ -391,7 +406,7 @@ def interpret_line(line: str, config: PartyConfig, timestamp: float | None = Non
         amount, problem = parse_amount(damage['amount'])
         if amount is None:
             status = 'invalid_number'
-            all_fixes.append(f'valor rejeitado: {problem}')
+            all_fixes.append(f'rejected amount: {problem}')
             continue
         school = (damage.groupdict().get('school') or '').strip()
         outgoing = _action_head(head, config)
@@ -655,6 +670,18 @@ class PartyStats:
             self._memory = [replace(e, owner=new) if e.owner == old else e for e in self._memory]
         self.rebuild()
 
+    def rename_member(self, old: str, new: str):
+        """A player or a pet written wrongly in Group: every result follows the name."""
+        same = old.casefold()
+        if self.db:
+            with self.db:
+                for column in ('owner', 'pet'):
+                    self.db.execute(f'UPDATE events SET {column}=? WHERE {column}=? COLLATE NOCASE', (new, old))
+        else:
+            self._memory = [replace(e, owner=new if e.owner.casefold() == same else e.owner,
+                                    pet=new if e.pet.casefold() == same else e.pet) for e in self._memory]
+        self.rebuild()
+
     def _fold(self, e):
         owner, pet = self.attribute_event(e)
         self._totals[owner][e.kind] += e.amount
@@ -746,7 +773,7 @@ class PartyStats:
 
     def flag_amount(self, raw: str, other_reading: str) -> bool:
         """Mark the latest event from `raw` as disputed. Its value is kept."""
-        note = f'releitura diferente: {other_reading}'
+        note = f'another reading: {other_reading}'
         if self.db:
             row = self.db.execute('SELECT id, corrections FROM events WHERE raw=? ORDER BY id DESC LIMIT 1',
                                   (raw,)).fetchone()

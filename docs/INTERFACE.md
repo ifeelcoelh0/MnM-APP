@@ -11,6 +11,7 @@
 | `ui/ornaments.py` | Frames, rules, bar segments, the castle and the app icon, all drawn by code |
 | `fonts/` | The two pixel fonts; `native.add_fonts` loads them only for the app |
 | `personal.py` | The user's numbers, added up as they arrive |
+| `party_finder.py` | Who seems to be in the party, their classes, pets and spelling. It only suggests; `App.answer_suggestion` changes the party |
 | `alerts.py` | When to warn |
 | `preferences.py` | Settings, accepted values and defaults; also converts what the Portuguese versions saved |
 | `native.py` | What only exists on Windows; does nothing on other systems |

@@ -12,6 +12,7 @@ correction of that same result.
 """
 from __future__ import annotations
 from dataclasses import dataclass, field
+from functools import lru_cache
 import re
 from difflib import SequenceMatcher
 
@@ -19,12 +20,15 @@ REREAD_SIMILARITY = 0.80
 SAME_RESULT = 0.90  # to correct an amount: below this it can be another ability or target
 
 
+# The same rows are compared on every reading, so the answers are kept.
+@lru_cache(maxsize=4096)
 def normalize(s):
     s = re.sub(r'\s+', ' ', s.strip().casefold().replace('’', "'"))
     s = re.sub(r'[|—–~\s]+$', '', s)
     return s.rstrip('.! ')
 
 
+@lru_cache(maxsize=32768)
 def compatible(a, b):
     a, b = normalize(a), normalize(b)
     if a == b:
@@ -37,6 +41,7 @@ def compatible(a, b):
     return SequenceMatcher(None, a, b, autojunk=False).ratio() >= 0.945
 
 
+@lru_cache(maxsize=8192)
 def similarity_without_digits(a, b):
     """How alike two readings are when their numbers are ignored (0 to 1)."""
     a, b = (re.sub(r'[\d,]+', '#', normalize(s)) for s in (a, b))
@@ -52,6 +57,7 @@ def shown_amount(s):
 # A row that ends like this is a whole message, even when it was badly read.
 # The amount and the kind are there; only the last word of the message is missing.
 ONLY_DAMAGE_MISSING = re.compile(r"\bfor \d[\d,]* points? of (?!health$)[a-z]{3,}$", re.I)
+STARTS = re.compile(r"\W*(?:You\b|Your\b|an?\s|[A-Z])")
 COMPLETE = re.compile(r"[.!?]\W*$|\bdamage\W*$", re.I)
 
 
@@ -71,6 +77,8 @@ def join_wrapped(rows, countable, known=None):
                 part = rows[i:i + n]
                 if len(part) < n or known(part[-1]) or COMPLETE.search(part[-2]):
                     break
+                if any(STARTS.match(part[k]) and countable(' '.join(part[k:])) for k in range(1, n)):
+                    break  # the rows below are another message; the end of this one was not read
                 if countable(' '.join(part)):
                     size = n
                     break
@@ -115,6 +123,18 @@ def ordered_anchors(old, new):
         else:
             j += 1
     return pairs
+
+
+def whole_scroll(old, new):
+    """Pairs of the smallest scroll that keeps the end of `old`, row by row, at
+    the top of `new`; at least two rows. Empty when there is none. Only the
+    end of the first one may be left, when its message takes several rows."""
+    for gone in range(1, len(old) - 1):
+        rest = old[gone:]
+        if (len(rest) <= len(new) and all(map(compatible, rest[1:], new[1:])) and
+                (compatible(rest[0], new[0]) or normalize(rest[0]).endswith(' ' + normalize(new[0])))):
+            return [(gone + j, j) for j in range(len(rest))]
+    return []
 
 
 @dataclass
@@ -234,6 +254,11 @@ class Reconciler:
                 links[j] = i
         return links
 
+    def _lost_below(self, anchors, links) -> bool:
+        """A counted row, newer than the last one found, is not on screen."""
+        kept = set(links.values())
+        return any(row.counted and i not in kept for i, row in enumerate(self._rows) if i > anchors[-1][0])
+
     def _advance(self, anchors, links, current):
         """Carry row state into the new screenshot; return lines to interpret."""
         last_anchor = anchors[-1][1]
@@ -288,7 +313,7 @@ class Reconciler:
             self.initialized = True
             self._baseline(current)
             return [], 'baseline'
-        old, old_rows = self.previous, self._rows
+        old = self.previous
         pairs = ordered_anchors(old, current)
         threshold = 1 if min(len(old), len(current)) <= 3 else max(2, int(min(len(old), len(current)) * 0.30))
         if (len(pairs) < threshold or pairs[-1][0] < len(old) - 5):
@@ -303,9 +328,13 @@ class Reconciler:
             return [], 'uncertain-no-overlap'
         self._consecutive_uncertain = 0
         links = self._link(pairs, current)
-        kept = set(links.values())
-        if self._consecutive_unclear < 2 and any(
-                row.counted and i not in kept for i, row in enumerate(old_rows) if i > pairs[-1][0]):
+        if self._lost_below(pairs, {}):
+            # The same few hits can come twice in a row. The place where every
+            # row down to the newest one still follows is the right one.
+            whole = whole_scroll(old, current)
+            if whole:
+                pairs, links = whole, {j: i for i, j in whole}
+        if self._consecutive_unclear < 2 and self._lost_below(pairs, links):
             # The newest lines cannot leave the bottom of the log: they were
             # badly separated in this image. Forgetting them would count them twice.
             self._consecutive_unclear += 1

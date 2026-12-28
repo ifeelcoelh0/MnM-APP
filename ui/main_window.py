@@ -63,13 +63,14 @@ class MainWindow(tk.Frame):
         self.health_rows = {}
         area = tk.Frame(self, bg=t.BG)
         area.pack(side='left', fill='both', expand=True)
-        area.grid_rowconfigure(0, weight=1)
+        area.grid_rowconfigure(1, weight=1)
         area.grid_columnconfigure(0, weight=1)
+        self.suggestion = SuggestionBar(area, app)
         self.pages = {}
         for key, kind in (('combat', CombatPage), ('group', GroupPage), ('sessions', SessionsPage),
                           ('settings', SettingsPage)):
             page = self.pages[key] = kind(area, app)
-            page.grid(row=0, column=0, sticky='nsew')
+            page.grid(row=1, column=0, sticky='nsew')
         self.selected_page = ''
         self.show_page('combat')
 
@@ -89,6 +90,9 @@ class MainWindow(tk.Frame):
         """Only the page on screen is refreshed."""
         self.pages[self.selected_page].update_view(view)
         self.update_health()
+
+    def show_suggestions(self, found):
+        self.suggestion.show(found)
 
     def show_update(self, updater):
         if updater.release:
@@ -112,6 +116,66 @@ class MainWindow(tk.Frame):
         for window, (text, fine) in states.items():
             set_text(self.health_rows[window], text, fg=t.ACCENT if fine else t.WARN if self.app.capturing else t.MUTED)
         set_text(self.app.live_button, 'Pause reading' if self.app.capturing else 'Start reading')
+
+
+class SuggestionBar(tk.Frame):
+    """One question at a time about who is in the party, above every page."""
+    def __init__(self, parent, app):
+        super().__init__(parent, bg=t.PANEL, padx=t.px(22), pady=t.px(10))
+        self.app, self.shown, self.owner = app, None, tk.StringVar()
+
+    def show(self, found):
+        first = found[0] if found else None
+        sure = sum(s.kind == 'player' and s.certain for s in found)
+        # Another count of results is not another question, and must not close the list of owners.
+        state = first and (first.key, first.other, first.certain, sure, len(found), tuple(self.app.config.members))
+        if state == self.shown:
+            return
+        self.shown = state
+        for child in self.winfo_children():
+            child.destroy()
+        if not first:
+            self.grid_remove()
+            return
+        text, yes, no = suggestion_text(first)
+        buttons = tk.Frame(self, bg=t.PANEL)
+        buttons.pack(side='right')
+        answer = self.app.answer_suggestion
+        if first.kind == 'pet':
+            self.owner.set(first.other)
+            ttk.Combobox(buttons, textvariable=self.owner, values=self.app.config.members, state='readonly', width=16,
+                         font=t.font(14)).pack(side='left', padx=(0, t.px(8)))
+        self.yes = button(buttons, yes, lambda: self.accept(first), primary=True)
+        self.yes.pack(side='left')
+        if sure > 1 and first.kind == 'player':
+            button(buttons, f'Add all {sure}', self.app.add_suggested_players).pack(side='left', padx=(t.px(8), 0))
+        self.no = button(buttons, no, lambda: answer(first, False))
+        self.no.pack(side='left', padx=(t.px(8), 0))
+        more = f'   (1 of {len(found)})' if len(found) > 1 else ''
+        note = label(self, text + more, 14)
+        note.pack(side='left', fill='x', expand=True, padx=(0, t.px(16)))
+        wrap_to_width(note, note)
+        self.grid(row=0, column=0, sticky='ew')
+
+    def accept(self, suggestion):
+        if suggestion.kind == 'pet' and not self.owner.get():
+            self.app.status.set(f'Choose the owner of {suggestion.name} first.')
+            return
+        self.app.answer_suggestion(suggestion, True, self.owner.get())
+
+
+def suggestion_text(s) -> tuple[str, str, str]:
+    """(question, yes, no)"""
+    if s.kind == 'player':
+        looks = f' Probably {"an" if s.other[0] in "AEIOU" else "a"} {s.other}.' if s.other else ''
+        if s.certain:
+            return f'{s.name} is in your party, but not in Group.{looks}', 'Add', 'No'
+        return f'{s.name} is fighting beside you.{looks} In your party?', 'Add', 'No'
+    if s.kind == 'pet':
+        return f'{s.name} looks like a pet. Whose is it?', 'Add pet', 'Not a pet'
+    if s.kind == 'same':
+        return f'"{s.name}" was read. Is it {s.other}, badly read?', f'Yes, {s.other}', 'Somebody else'
+    return f'The game writes {s.name}, and Group has {s.other}. Correct it?', 'Correct', 'No'
 
 
 SHORT_TITLES = {COMBINED: 'Combat', PERSONAL: 'Personal', PARTY: 'Party DPS'}
@@ -363,8 +427,10 @@ class GroupPage(Page):
         name.pack(side='left')
         name.bind('<Return>', lambda _: app.apply_config())
         button(line, 'Save name', app.apply_config).pack(side='left', padx=t.px(8))
-        self.my_class = class_picker(line, app.my_class.get(), lambda c: app.set_class(app.config.player_name, c))
+        self.my_class = class_picker(line, app.my_class.get(), lambda c: self.pick_class(app.config.player_name, c))
         self.my_class.pack(side='left', padx=(t.px(16), 0))
+        self.my_pet = tk.Frame(me, bg=t.PANEL)
+        self.my_pet.pack(fill='x')
         note = label(me, 'The class decides what comes first in Combat. It never changes the totals.', 13, color=t.MUTED)
         note.pack(anchor='w', pady=(t.px(10), 0))
 
@@ -402,11 +468,37 @@ class GroupPage(Page):
                      'wrong from the start, correct the saved results here.', 13, color=t.MUTED)
         note.pack(side='left', fill='x', expand=True)
         wrap_to_width(note, note)
-        self._drawn = None
+        self._drawn, self.pet_fields = None, {}
+        self.new_pets = {}  # owner -> name being typed, kept when the page is drawn again
         self.refresh()
 
     def opened(self):
         self.refresh()
+
+    def _pet_field(self, parent, owner):
+        """The name of the pet, asked as soon as the class of its owner has one."""
+        line = tk.Frame(parent, bg=t.PANEL)
+        name = self.new_pets.setdefault(owner, tk.StringVar())
+        label(line, 'Pet', 13, color=t.MUTED).pack(side='left', padx=(0, t.px(6)))
+        field = ttk.Entry(line, textvariable=name, width=13, font=t.font(14))
+        field.pack(side='left')
+
+        def save(_=None):
+            if self.save_pet(name.get().strip(), owner):
+                name.set('')
+        field.bind('<Return>', save)
+        button(line, 'Save pet', save).pack(side='left', padx=t.px(8))
+        self.pet_fields[owner] = field
+        return line
+
+    def wants_pet(self, player):
+        config = self.app.config
+        return config.class_of(player) in self.app.catalog.pet_classes and player not in config.pets.values()
+
+    def pick_class(self, player, class_name):
+        self.app.set_class(player, class_name)
+        if player in self.pet_fields:
+            self.pet_fields[player].focus_set()
 
     def refresh(self):
         app, config = self.app, self.app.config
@@ -420,19 +512,26 @@ class GroupPage(Page):
         if state == self._drawn:
             return
         self._drawn = state
+        writing = next((p for p, f in self.pet_fields.items() if f.focus_get() is f), None) if self.pet_fields else None
+        self.pet_fields = {}
         set_text(self.counter, f'{len(config.members)} of 6, with you')
-        for area in (self.members, self.pets):
+        for area in (self.members, self.pets, self.my_pet):
             for child in area.winfo_children():
                 child.destroy()
+        self.my_pet.configure(height=1)  # an empty frame keeps its last height
+        if self.wants_pet(config.player_name):
+            self._pet_field(self.my_pet, config.player_name).pack(anchor='w', pady=(t.px(10), 0))
         if not config.players:
             label(self.members, 'Only you. Add the other players to compare them.', color=t.MUTED).grid(sticky='w')
         for i, player in enumerate(config.players):
             label(self.members, player, 14, True).grid(row=i, column=0, sticky='w', padx=(0, t.px(20)), pady=t.px(3))
-            class_picker(self.members, config.class_of(player), lambda c, p=player: app.set_class(p, c),
+            class_picker(self.members, config.class_of(player), lambda c, p=player: self.pick_class(p, c),
                          'Unknown').grid(row=i, column=1, sticky='w')
             if guesses.get(player):
-                label(self.members, f'Looks like {guesses[player]}', 13, color=t.MUTED).grid(row=i, column=2, sticky='w',
-                                                                                       padx=t.px(12))
+                button(self.members, f'Looks like {guesses[player]}. Use it',
+                       lambda p=player, c=guesses[player]: self.pick_class(p, c)).grid(row=i, column=2, sticky='w', padx=t.px(12))
+            elif self.wants_pet(player):
+                self._pet_field(self.members, player).grid(row=i, column=2, sticky='w', padx=t.px(12))
             button(self.members, 'Remove', lambda p=player: app.remove_party_player(p)).grid(row=i, column=3, pady=t.px(3))
         if not config.pets:
             label(self.pets, 'No pets. The damage of a pet counts for its owner.', color=t.MUTED).grid(sticky='w')
@@ -440,23 +539,28 @@ class GroupPage(Page):
             label(self.pets, pet, 14, True).grid(row=i, column=0, sticky='w', padx=(0, t.px(20)))
             label(self.pets, f'owned by {owner}', color=t.SOFT).grid(row=i, column=1, sticky='w')
             button(self.pets, 'Remove', lambda p=pet: self.remove_pet(p)).grid(row=i, column=2, pady=t.px(3))
+        if writing in self.pet_fields:
+            self.pet_fields[writing].focus_set()
 
     def _use_pets(self, pets):
         self.app.pet_map.set(', '.join(f'{k}={v}' for k, v in pets.items()))
         self.app.apply_config()
 
     def add_pet(self):
-        pet, owner = self.pet_name.get().strip(), self.pet_owner.get()
+        if self.save_pet(self.pet_name.get().strip(), self.pet_owner.get()):
+            self.pet_name.set('')
+
+    def save_pet(self, pet, owner) -> bool:
         members = self.app.config.members
         if not pet or len(pet) > 50 or not all(c.isalnum() or c in " '-" for c in pet):
             messagebox.showwarning('Pet', 'Enter a valid pet name.')
-            return
+            return False
         if owner not in members or pet.casefold() in {m.casefold() for m in members}:
             messagebox.showwarning('Pet', 'Choose an owner from the party. A pet cannot have the name of a player.')
-            return
+            return False
         pets = {k: v for k, v in self.app.config.pets.items() if k.casefold() != pet.casefold()}
         self._use_pets({**pets, pet: owner})
-        self.pet_name.set('')
+        return True
 
     def remove_pet(self, pet):
         self._use_pets({k: v for k, v in self.app.config.pets.items() if k != pet})
@@ -473,7 +577,7 @@ class SessionsPage(Page):
     def build(self):
         app = self.app
         button(self.head, 'Open folder', app.open_sessions).pack(side='right')
-        button(self.head, 'Export current as CSV', app.export_csv).pack(side='right', padx=t.px(8))
+        button(self.head, 'Export as CSV', lambda: app.export_csv(self.chosen())).pack(side='right', padx=t.px(8))
         columns = tk.Frame(self.body, bg=t.BG)
         columns.pack(fill='both', expand=True)
         columns.columnconfigure(1, weight=1)
@@ -566,7 +670,7 @@ class SessionsPage(Page):
             self.summary.set(f'The session could not be opened: {record.error}')
             self.totals.show_rows([])
             return
-        text = (f'{record.label}  ·  {fmt_clock(record.duration)} between the first and the last result  ·  '
+        text = (f'{record.label}  ·  {fmt_clock(record.duration)} of reading  ·  '
                 f'{fmt_number(record.events)} events')
         if record.unattributed:
             text += f'  ·  {record.unattributed} without an owner'

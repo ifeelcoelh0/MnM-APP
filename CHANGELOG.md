@@ -1,5 +1,35 @@
 # History of M&M Companion (formerly M&M Party Meter)
 
+## v0.9.0-beta8: Every hit keeps its own amount, and the app knows who is in the party
+
+Fixes what three long sessions in the game showed, and does more of the Group page by itself.
+
+**Party**
+- The app works out who is in the party, their classes and their pets from the combat windows, and asks in a bar at the top of the window. One click adds them, and what they had already done in the session counts. "No" is remembered until the session ends.
+- A pet written differently from the game is corrected by itself, with everything it had done. For a player, and for a name that looks like a bad reading of another, the app asks first.
+- Choosing a class with pets shows the field for the name of the pet right there.
+- **Looks like Monk. Use it**: the class the app suspects is now a button. Sanctified Weapon no longer counts as a sign of a Cleric, because it shows under the name of whoever strikes with it.
+
+**Reading**
+- Similar hits no longer swap amounts. The rows of the game are not a whole number of pixels apart, and the app sometimes took a new hit for the one before it. That also made it read the same rows many more times than needed, which delayed the reading and dropped captures. Every row is still read at least twice.
+- When the end of a split message was not read, the next message is no longer added to it.
+- When the same few hits come twice in a row, the new ones are no longer taken for old ones.
+
+**Names**
+- `Grolms Holy Strike hits...`, with the apostrophe lost in the reading, or read as a quotation mark, counts for Grolm. It never applies when somebody in the group is really called Grolms.
+- A rank read as `LIL`, `IL]` or `IIT` is III, when that player is known to have the ability at rank III.
+
+**Sessions**
+- **Export as CSV** exports the session selected in the list, and says so when there is nothing to export.
+- The duration and mean DPS of a saved session no longer include its pauses.
+
+**Found in a review of the whole code**
+- When an error ends the reading, the overlay says so. It used to say "Paused".
+- Comparing each reading with the one before takes about a fifth of the time, with the same result.
+- Images left out because the rows could not be told apart are counted as dropped.
+- The details of a crash are kept when the app is opened again.
+- Two notes in the exported files were still in Portuguese.
+
 ## v0.9.0-beta7: A castle at night
 
 A new look, in the style of the gothic games of the 16-bit consoles. What the app reads and counts is the same.

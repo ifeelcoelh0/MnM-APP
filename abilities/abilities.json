@@ -426,6 +426,7 @@
   {"class": "Necromancer", "name": "Shadows", "category": "dot"},
   {"class": "Necromancer", "name": "Rot", "category": "dot"},
   {"class": "Necromancer", "name": "Noxious Deluge", "category": "dot"},
+  {"class": "Necromancer", "name": "Pernicious Deluge", "category": "dot", "status": "uncertain", "source": "observed"},
   {"class": "Necromancer", "name": "Swirling Shadows", "category": "dot"},
   {"class": "Necromancer", "name": "Malady", "category": "dot"},
   {"class": "Necromancer", "name": "Life Drain", "category": "damage"},

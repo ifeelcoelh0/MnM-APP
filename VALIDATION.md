@@ -1,3 +1,32 @@
+# Validation of v0.9.0-beta8
+
+The messages of three real sessions in the game (128 minutes, two windows) were drawn again in a simulated window that scrolls, and read with the code of the app and real Tesseract 5.3.4 on Linux. The rows are 17.4 pixels apart and the background moves. The time each reading takes was set so that beta7 behaves as it did in the third session.
+
+| | Beta7 in the third session | Beta7, simulated | Beta8, simulated |
+| --- | ---: | ---: | ---: |
+| Time per reading | 393 ms | 424 ms | 133 ms |
+| Wait before a reading | 430 ms | 303 ms | 9 ms |
+
+The same 14 parts of 5 minutes with both versions, about a quarter of the sessions:
+
+| | Beta7 | Beta8 |
+| --- | ---: | ---: |
+| Hits with the wrong amount | 27 | 0 |
+| Hits missing | 50 | 3 |
+| Hits too many | 5 | 2 |
+| Damage, healing and damage taken, of the total | 97.8% | 99.96% |
+| Captures dropped | 96 | 0 |
+
+With beta8 the three whole sessions have 10,617 hits: none with a wrong amount, 15 missing and 9 too many, and some of these are messages that beta7 had already recorded joined together.
+
+The party was also worked out again from the text of the three sessions, starting only from the name of the user. The app suggested every player and pet that had been set up by hand, and one player who had been forgotten, and nobody else. After accepting them, no result of the original sessions was missing. In most cases the owner of a pet still has to be chosen.
+
+259 tests, on Linux and on Windows.
+
+**What this does not prove.** The sessions keep the text that beta7 recognised, not images, so hits that it never recorded are not in the comparison. The font, the background and the distance between rows of the real game are guesses; a very bright moving background is still harder. It has to be confirmed in the game: *Captures dropped* in Sessions should be close to 0.
+
+---
+
 # Validation of v0.9.0-beta6
 
 The reading is the same as in beta5; the overlay, the language and the session buttons are new. **It was not tried with the game.**

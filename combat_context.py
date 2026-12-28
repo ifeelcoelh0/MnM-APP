@@ -178,6 +178,10 @@ class AbilityBook:
         # exactly one learned rank exists for the exact spell family.
         family = [c for c in candidates if split_rank(c)[0].casefold() == base.casefold() and split_rank(c)[1]]
         strokes = suffix.translate(_STROKES)
+        if strokes == 'III':  # 'LIL', 'IL]': no other rank has three strokes
+            third = [c for c in family if split_rank(c)[1] == strokes]
+            if third:
+                return third[0]
         if len(family) == 1 and len(suffix) <= 4 and (
                 not VALID_RANK.fullmatch(strokes) or split_rank(family[0])[1] == strokes):
             return family[0]  # but IIT has three strokes: it is not a known II
@@ -244,6 +248,15 @@ class AbilityBook:
                 return
             del self.pending[actor][ability]
         entries.add(ability)
+
+    def rename(self, old: str, new: str):
+        """What was learned about a character stays with the corrected name."""
+        if old in self.known:
+            self.known.setdefault(new, set()).update(self.known.pop(old))
+            self.dirty = True
+        if old in self.pending:
+            self.pending[new] = {**self.pending.pop(old), **self.pending.get(new, {})}
+            self.dirty = True
 
     def save(self):
         if not self.path or not self.dirty:
