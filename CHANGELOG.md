@@ -1,5 +1,21 @@
 # History of M&M Companion (formerly M&M Party Meter)
 
+## v0.9.0-beta8: Every hit keeps its own amount
+
+Fixes what three long sessions in the game showed.
+
+**Reading**
+- Similar hits no longer swap amounts. The rows of the game are not a whole number of pixels apart, and the app sometimes took a new hit for the one before it. That also made it read the same rows many more times than needed, which delayed the reading and dropped captures. Every row is still read at least twice.
+- When the end of a split message was not read, the next message is no longer added to it.
+- When the same few hits come twice in a row, the new ones are no longer taken for old ones.
+
+**Names**
+- `Grolms Holy Strike hits...`, with the apostrophe lost in the reading, counts for Grolm. It never applies when somebody in the group is really called Grolms.
+- A rank read as `LIL`, `IL]` or `IIT` is III, when that player is known to have the ability at rank III.
+
+**Sessions**
+- **Export as CSV** exports the session selected in the list, and says so when there is nothing to export.
+
 ## v0.9.0-beta7: A castle at night
 
 A new look, in the style of the gothic games of the 16-bit consoles. What the app reads and counts is the same.

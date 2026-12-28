@@ -473,7 +473,7 @@ class SessionsPage(Page):
     def build(self):
         app = self.app
         button(self.head, 'Open folder', app.open_sessions).pack(side='right')
-        button(self.head, 'Export current as CSV', app.export_csv).pack(side='right', padx=t.px(8))
+        button(self.head, 'Export as CSV', lambda: app.export_csv(self.chosen())).pack(side='right', padx=t.px(8))
         columns = tk.Frame(self.body, bg=t.BG)
         columns.pack(fill='both', expand=True)
         columns.columnconfigure(1, weight=1)

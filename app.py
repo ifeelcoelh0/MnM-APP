@@ -26,6 +26,7 @@ from engine import OLD_PLACEHOLDER, PLACEHOLDER, Event, NewerDatabase, PartyConf
 from safe_store import InstanceLock, read_json, set_aside, write_json
 from reconciler import Reconciler, join_wrapped
 from ocr_source import OCRReader, OCR_TIMEOUT_S, AUTO_PROFILE, PROFILES, FrameChangeDetector
+from session_history import read_archive
 from session_lifecycle import archive_and_rotate, finish_interrupted_rotation, SessionClock
 from combat_context import AbilityBook, AmountMonitor
 from moments import MomentReader, is_chatter, resist_table
@@ -957,30 +958,56 @@ class App:
                 f'Combat lines not recognised: {len(self.stats.invalid)}\n'
                 + '\n'.join('  ? ' + line[:135] for line in [*self.stats.invalid[-3:], *list(self.unread_lines)[-5:]]))
 
-    def export_csv(self):
-        path = filedialog.asksaveasfilename(defaultextension='.csv',
-                                            initialfile='mnm_events_' + datetime.now().strftime('%Y%m%d_%H%M%S') + '.csv',
+    def export_csv(self, saved: Path | None = None):
+        """One session as CSV: the archive `saved`, or the current one."""
+        title = 'Export as CSV'
+        try:
+            if saved:
+                stats, events, moments, rejected = read_archive(saved)
+            else:
+                self.save_record()
+                stats, events, moments, rejected = (self.stats, self.stats.events, self.stats.moments(),
+                                                    self.stats.rejected())
+        except (OSError, ValueError, TypeError, sqlite3.Error) as exc:
+            messagebox.showerror(title, f'The session could not be opened.\n\n{exc}')
+            return
+        if not (events or moments or rejected):
+            messagebox.showinfo(title, 'This session is empty: there is nothing to export.' if saved else
+                                'The current session is empty: there is nothing to export.\n\n'
+                                'To export an earlier one, choose it in the list first.')
+            return
+        name = saved.stem if saved else 'mnm_events_' + datetime.now().strftime('%Y%m%d_%H%M%S')
+        path = filedialog.asksaveasfilename(defaultextension='.csv', initialfile=name + '.csv',
                                             filetypes=[('CSV', '*.csv')])
-        if not path: return
-        self.save_record()
+        if not path:
+            return
+        try:
+            self.write_csv(path, stats, events, moments, rejected)
+        except OSError as exc:
+            messagebox.showerror(title, f'The file could not be written. If it is open in another program, '
+                                 f'close it and try again.\n\n{exc}')
+            return
+        self.status.set(f'CSV exported: {path}')
+
+    @staticmethod
+    def write_csv(path, stats, events, moments, rejected):
         with open(path, 'w', encoding='utf-8-sig', newline='') as f:
             writer = csv.writer(f, delimiter=';')
             writer.writerow(['timestamp_utc_epoch', 'source', 'owner', 'kind', 'amount', 'ability', 'target', 'school', 'inferred_target', 'raw', 'source_raw', 'target_raw', 'confidence', 'normalized', 'corrections', 'pet', 'attribution', 'window'])
-            for e in self.stats.events:
+            for e in events:
                 # Single attribution path shared with the ranking, including
                 # raw names from migrated sessions and pet ownership.
-                owner, pet = self.stats.attribute_event(e)
+                owner, pet = stats.attribute_event(e)
                 writer.writerow([e.timestamp, e.source, owner or '', e.kind, e.amount,
                                  e.ability, e.target, e.school, e.inferred_target, e.raw, e.source_raw, e.target_raw,
                                  e.confidence, e.normalized, e.corrections, pet or '', e.attribution, e.window])
             # Without an amount, but needed to check the reading against the game.
             blank = [''] * 4
-            for m in self.stats.moments():
+            for m in moments:
                 writer.writerow([m.timestamp, m.actor, '', m.kind, '', m.ability, m.target, '', '', m.raw, '', '',
                                  m.certainty, *blank, m.window])
-            for _, at, line, reason, window in self.stats.rejected():
+            for _, at, line, reason, window in rejected:
                 writer.writerow([at, '', '', 'unread', '', '', '', '', '', line, '', '', reason, *blank, window])
-        self.status.set(f'CSV exported: {path}')
 
     def export_diagnostic(self):
         """Export in-memory OCR stages only on request, without recording game files."""

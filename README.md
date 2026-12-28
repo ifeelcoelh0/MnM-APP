@@ -43,7 +43,7 @@ A small bar that you can always click. Everything under it lets your clicks thro
 | --- | --- |
 | **Combat** | DPS, healing, damage taken, timers, resists, damage by attack and party ranking. The order depends on the class |
 | **Group** | Character, party, classes, pets and correction of the current session |
-| **Sessions** | Current and saved sessions, CSV export |
+| **Sessions** | Current and saved sessions; **Export as CSV** exports the one selected |
 | **Settings** | Areas, overlay, alerts, counting, shortcuts, abilities and diagnostic |
 
 ## What counts from each window

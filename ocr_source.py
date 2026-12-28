@@ -6,6 +6,7 @@ visible changes. Damage numbers are NEVER guessed with fuzzy corrections.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import cached_property
 import os
 from time import perf_counter
 from PIL import Image, ImageChops, ImageOps, ImageStat
@@ -134,15 +135,29 @@ class Ink:
     def amount(self, band) -> int:
         return sum(line.bit_count() for line in self.lines[band[0]:band[1]])
 
+    @cached_property
+    def thick(self) -> list[int]:
+        """Each line of pixels together with the ones above and below it."""
+        lines = [0, *self.lines, 0]
+        return [a | b | c for a, b, c in zip(lines, lines[1:], lines[2:])]
+
     def difference(self, band, old: Ink, shift: int) -> int:
-        """Different pixels between a row here and `shift` lines lower in `old`."""
+        """Different pixels between a row here and `shift` lines lower in `old`.
+
+        The rows of the game are not a whole number of pixels apart, so the same
+        row is drawn up to one pixel higher or lower, with other edges, after it
+        moves. That is not a difference; another digit is.
+        """
         top, bottom = band
         if top + shift < 0 or bottom + shift > len(old.lines) or old.width != self.width:
             return 10 ** 9
-        return sum((a ^ b).bit_count() for a, b in zip(self.lines[top:bottom], old.lines[top + shift:bottom + shift]))
+        there = slice(top + shift, bottom + shift)
+        return sum((a & ~near_b).bit_count() + (b & ~near_a).bit_count() for a, near_a, b, near_b in zip(
+            self.lines[top:bottom], self.thick[top:bottom], old.lines[there], old.thick[there]))
 
 
 MIN_ROW, MAX_ROW = 6, 45  # height of a row of text, in pixels
+NEW_ROW = 12  # different pixels that one more new row is worth, when looking for the scroll
 
 
 class RowMemory:
@@ -179,30 +194,35 @@ class RowMemory:
         if old is None or not self.rows:
             return [None] * len(bands)
         limits = [max(8, ink.amount(band) // 4) for band in bands]
-        shifts = {row.top - top for row in self.rows for top, _ in bands} | {0}
+        middles = [(top + bottom) / 2 for top, bottom in bands]
         tried = {}
-        for shift in shifts:
-            seen = [ink.difference(band, old, shift) for band in bands]
-            fits = [d for d, limit in zip(seen, limits) if d <= limit]
-            if fits:
-                tried[shift] = seen, len(fits), sum(fits)
+        for shift in {row.top - top for row in self.rows for top, _ in bands} | {0}:
+            places = [next((r for r in self.rows if r.top <= y + shift <= r.bottom), None) for y in middles]
+            seen = [ink.difference(band, old, shift) if row else None for band, row in zip(bands, places)]
+            if any(d is not None and d <= limit for d, limit in zip(seen, limits)):
+                tried[shift] = places, seen, [min(d, limit) for d, limit in zip(seen, limits) if d is not None]
         if not tried:
             return [None] * len(bands)
-        # A row without a match costs a little more than a noisy match. A wrong
-        # shift shows different digits in most rows and ends up more expensive.
-        usual = min(total / n for _, n, total in tried.values())
-        shift = min(tried, key=lambda s: (tried[s][2] + (len(bands) - tried[s][1]) * (usual + 40), abs(s)))
+        # A row that should be there and is not speaks against a shift far more
+        # than one that has just come in from outside, which costs a little more
+        # than a row that is there behind this much noise.
+        noise = min(sum(costs) / len(costs) for _, _, costs in tried.values())
+        shift = min(tried, key=lambda s: (
+            sum(tried[s][2]) + (len(bands) - len(tried[s][2])) * (noise + NEW_ROW), abs(s)))
         found, used = [], set()
-        for band, limit, moved in zip(bands, limits, tried[shift][0]):
-            row = None
-            # Buttons and icons inside the region do not scroll with the text.
-            for by, d in ((shift, moved), (0, ink.difference(band, old, 0))):
-                middle = (band[0] + band[1]) / 2 + by
-                near = next((r for r in self.rows if r.top <= middle <= r.bottom and id(r) not in used), None)
-                if near and d <= limit:
-                    row = near
-                    used.add(id(near))
-                    break
+        for band, limit, middle, place, moved in zip(bands, limits, middles, *tried[shift][:2]):
+            row = place if place and moved <= limit else None
+            if row is None and shift:
+                # Buttons and icons inside the region do not scroll with the text.
+                # Never a row with a number: a new hit looks like the one before it.
+                row = next((r for r in self.rows if r.top <= middle <= r.bottom), None)
+                if row and (any(c.isdigit() for text in row.readings for c in text)
+                            or ink.difference(band, old, 0) > limit // 3):
+                    row = None
+            if row is None or id(row) in used:
+                found.append(None)
+                continue
+            used.add(id(row))
             found.append(row)
         return found
 

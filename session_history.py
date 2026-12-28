@@ -4,12 +4,12 @@ Archived SQLite remains the source of truth. Player attribution is delegated to
 PartyStats.attribute_event, using the party snapshot saved with each archive.
 """
 from __future__ import annotations
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from datetime import datetime
 import json
 from pathlib import Path
 import sqlite3
-from engine import Event, PartyConfig, PartyStats
+from engine import Event, Moment, PartyConfig, PartyStats
 
 
 @dataclass(frozen=True)
@@ -47,44 +47,79 @@ def enumerate_archives(directory: Path):
     return sorted(folder.glob('session_*.sqlite3'), key=lambda p: p.name, reverse=True)
 
 
+def saved_party(path: Path) -> PartyConfig:
+    """The party saved with an archive. Strictly read-only: an archive is never
+    repaired or renamed here."""
+    config_file = Path(path).with_suffix('.json')
+    if not Path(path).is_file():
+        raise ValueError('File not found')
+    if not config_file.exists():
+        raise ValueError('Party configuration missing')
+    try:
+        return PartyConfig.from_dict(json.loads(config_file.read_text(encoding='utf-8')))
+    except ValueError:
+        raise ValueError('Party configuration damaged') from None
+
+
+def open_archive(path: Path) -> sqlite3.Connection:
+    conn = sqlite3.connect(f'{Path(path).resolve().as_uri()}?mode=ro', uri=True)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _columns(conn, table):
+    return {r['name'] for r in conn.execute(f'PRAGMA table_info({table})')}
+
+
+def archived_events(conn):
+    """Every event in order; columns that older versions did not have are empty."""
+    cols = _columns(conn, 'events')
+    if not {'timestamp', 'source', 'kind', 'amount', 'ability', 'target'}.issubset(cols):
+        raise ValueError('Invalid event schema')
+    names = [f.name for f in fields(Event)]
+    for row in conn.execute(f"SELECT {','.join(n for n in names if n in cols)} FROM events ORDER BY id"):
+        found = {k: row[k] for k in row.keys() if row[k] is not None}
+        yield Event(**{'source': '', 'kind': '', 'ability': '', 'target': '', **found,
+                       'timestamp': float(row['timestamp']), 'amount': int(row['amount']),
+                       'inferred_target': bool(found.get('inferred_target')),
+                       'confidence': found.get('confidence') or 'confirmed'})
+
+
+def read_archive(path: Path) -> tuple[PartyStats, list[Event], list[Moment], list[tuple]]:
+    """Everything in an archive: whose attribution to use, events, moments and
+    lines that were not counted. Raises ValueError, OSError or sqlite3.Error."""
+    owner_stats = PartyStats(saved_party(path))
+    conn = open_archive(path)
+    try:
+        moments, rejected = [], []
+        cols = _columns(conn, 'moments')
+        if cols:
+            names = [f.name for f in fields(Moment) if f.name in cols]
+            moments = [Moment(**{k: r[k] for k in names if r[k] is not None})
+                       for r in conn.execute(f"SELECT {','.join(names)} FROM moments ORDER BY id")]
+        cols = _columns(conn, 'rejected_lines')
+        if cols:
+            window = 'window' if 'window' in cols else "''"
+            rejected = [tuple(r) for r in conn.execute(
+                f'SELECT id, timestamp, line, reason, {window} FROM rejected_lines ORDER BY id')]
+        return owner_stats, list(archived_events(conn)), moments, rejected
+    finally:
+        conn.close()
+
+
 def inspect_archive(path: Path) -> ArchivedSession:
     """Stream archive events and resolve with its *saved* party, not today's one."""
     path = Path(path)
     stamp = path.stat().st_mtime if path.is_file() else 0
     label = datetime.fromtimestamp(stamp).strftime('%d %b %Y %H:%M') if stamp else path.name
-    if not path.is_file():
-        return ArchivedSession(path, label, 0, None, None, {}, error='File not found')
     try:
-        config_file = path.with_suffix('.json')
-        if not config_file.exists():
-            return ArchivedSession(path, label, 0, None, None, {}, error='Party configuration missing')
-        try:  # strictly read-only: an archive is never repaired or renamed here
-            config = PartyConfig.from_dict(json.loads(config_file.read_text(encoding='utf-8')))
-        except ValueError:
-            return ArchivedSession(path, label, 0, None, None, {}, error='Party configuration damaged')
+        config = saved_party(path)
         owner_stats = PartyStats(config)  # no SQLite connection, only shared attribution logic
         totals = {member: {'damage': 0, 'healing': 0, 'incoming': 0} for member in config.members}
-        conn = sqlite3.connect(f'{path.resolve().as_uri()}?mode=ro', uri=True)
-        conn.row_factory = sqlite3.Row
+        conn = open_archive(path)
         try:
-            cols = {r['name'] for r in conn.execute('PRAGMA table_info(events)')}
-            if not {'timestamp','source','kind','amount','ability','target'}.issubset(cols):
-                raise ValueError('Invalid event schema')
-            defaults = {'school': "''", 'raw': "''", 'inferred_target': '0',
-                        'source_raw': "''", 'target_raw': "''", 'confidence': "'confirmed'",
-                        'normalized': "''", 'corrections': "''",
-                        'owner': "''", 'pet': "''", 'attribution': "''"}
-            fields = ['timestamp','source','kind','amount','ability','target'] + list(defaults)
-            expressions = [name if name in cols else f'{defaults[name]} AS {name}' for name in fields]
             count, missing, first, last = 0, 0, None, None
-            for row in conn.execute('SELECT ' + ','.join(expressions) + ' FROM events ORDER BY id'):
-                e = Event(float(row['timestamp']), row['source'] or '', row['kind'] or '',
-                          int(row['amount']), row['ability'] or '', row['target'] or '',
-                          row['school'] or '', row['raw'] or '', bool(row['inferred_target']),
-                          row['source_raw'] or '', row['target_raw'] or '',
-                          row['confidence'] or 'confirmed', row['normalized'] or '',
-                          row['corrections'] or '', row['owner'] or '', row['pet'] or '',
-                          row['attribution'] or '')
+            for e in archived_events(conn):
                 count += 1
                 first = e.timestamp if first is None else min(first, e.timestamp)
                 last = e.timestamp if last is None else max(last, e.timestamp)

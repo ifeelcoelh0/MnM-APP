@@ -178,6 +178,10 @@ class AbilityBook:
         # exactly one learned rank exists for the exact spell family.
         family = [c for c in candidates if split_rank(c)[0].casefold() == base.casefold() and split_rank(c)[1]]
         strokes = suffix.translate(_STROKES)
+        if strokes == 'III':  # 'LIL', 'IL]': no other rank has three strokes
+            third = [c for c in family if split_rank(c)[1] == strokes]
+            if third:
+                return third[0]
         if len(family) == 1 and len(suffix) <= 4 and (
                 not VALID_RANK.fullmatch(strokes) or split_rank(family[0])[1] == strokes):
             return family[0]  # but IIT has three strokes: it is not a known II

@@ -154,6 +154,13 @@ class PartyConfig:
         """Restrict fuzzy attacker correction to *configured* actors."""
         return self.resolve(name) or unique_name_match(name, self.members + list(self.pets))
 
+    def lost_apostrophe(self, token: str) -> str | None:
+        """'Grolms' for 'Grolm's': a configured name with an 's' too many."""
+        if token[-1:].casefold() != 's' or self.resolve(token):
+            return None  # somebody can really be called Grolms
+        by_name = {n.casefold(): n for n in self.members + list(self.pets)}
+        return by_name.get(token[:-1].casefold())
+
     def owner(self, actor: str) -> str | None:
         canonical = self.resolve_ocr_actor(actor)
         if canonical is None:
@@ -207,6 +214,9 @@ def _identity_and_ability(subject: str, config: PartyConfig):
         actor = config.resolve_ocr_actor(m.group(1))
         if actor:
             return actor, m.group(2).strip(), m.group(1)
+    first, _, ability = subject.partition(' ')
+    if ability and (actor := config.lost_apostrophe(first)):
+        return actor, ability.strip(), first
     actor = config.resolve_ocr_actor(subject)
     return (actor, '', subject) if actor else (None, '', '')
 
@@ -238,7 +248,11 @@ def _action_head(head: str, config: PartyConfig):
             if not m:
                 return None
             actor_raw, remainder = m.group(1), m.group(2)
-        actor = config.resolve_ocr_actor(actor_raw)
+            # 'Grolms Holy Strike hits a cat': an ability between name and verb.
+            if re.match(r'(?!hits?\s)\S.*?\shits?\s', remainder, re.I):
+                actor = config.lost_apostrophe(actor_raw)
+                spell = actor is not None
+        actor = actor or config.resolve_ocr_actor(actor_raw)
     if not actor:
         return None
     if spell:
