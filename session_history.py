@@ -22,6 +22,7 @@ class ArchivedSession:
     totals: dict[str, dict[str, int]]
     unattributed: int = 0
     error: str = ''
+    paused: float = 0  # seconds without reading between the first and the last result
     metrics: dict | None = None
 
     @property
@@ -36,7 +37,7 @@ class ArchivedSession:
     def duration(self):
         if self.started is None or self.ended is None:
             return 0
-        return max(0, self.ended - self.started)
+        return max(0, self.ended - self.started - self.paused)
 
 
 def enumerate_archives(directory: Path):
@@ -107,6 +108,19 @@ def read_archive(path: Path) -> tuple[PartyStats, list[Event], list[Moment], lis
         conn.close()
 
 
+def paused_seconds(path: Path, first: float | None, last: float | None) -> float:
+    """Pauses saved with an archive; 0 for the versions that did not save them."""
+    if first is None:
+        return 0
+    try:
+        periods = json.loads(Path(path).with_suffix('.meta.json').read_text(encoding='utf-8'))['pause_periods']
+        # The last one is still open: it began when the session was closed.
+        spans = [(float(start), last if end is None else float(end)) for start, end in periods]
+    except (OSError, ValueError, TypeError, KeyError):
+        return 0
+    return sum(max(0, min(end, last) - max(start, first)) for start, end in spans)
+
+
 def inspect_archive(path: Path) -> ArchivedSession:
     """Stream archive events and resolve with its *saved* party, not today's one."""
     path = Path(path)
@@ -135,7 +149,8 @@ def inspect_archive(path: Path) -> ArchivedSession:
             if conn.execute("SELECT 1 FROM sqlite_master WHERE name='session_info'").fetchone():
                 found = conn.execute("SELECT value FROM session_info WHERE key='metrics'").fetchone()
                 metrics = json.loads(found[0]) if found else None
-            return ArchivedSession(path, label, count, first, last, totals, missing, metrics=metrics)
+            return ArchivedSession(path, label, count, first, last, totals, missing, metrics=metrics,
+                                   paused=paused_seconds(path, first, last))
         finally:
             conn.close()
     except (OSError, ValueError, TypeError, sqlite3.Error, KeyError) as exc:

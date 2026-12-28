@@ -21,6 +21,14 @@ Fixes what three long sessions in the game showed, and does more of the Group pa
 
 **Sessions**
 - **Export as CSV** exports the session selected in the list, and says so when there is nothing to export.
+- The duration and mean DPS of a saved session no longer include its pauses.
+
+**Found in a review of the whole code**
+- When an error ends the reading, the overlay says so. It used to say "Paused".
+- Comparing each reading with the one before takes about a fifth of the time, with the same result.
+- Images left out because the rows could not be told apart are counted as dropped.
+- The details of a crash are kept when the app is opened again.
+- Two notes in the exported files were still in Portuguese.
 
 ## v0.9.0-beta7: A castle at night
 

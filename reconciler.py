@@ -12,6 +12,7 @@ correction of that same result.
 """
 from __future__ import annotations
 from dataclasses import dataclass, field
+from functools import lru_cache
 import re
 from difflib import SequenceMatcher
 
@@ -19,12 +20,15 @@ REREAD_SIMILARITY = 0.80
 SAME_RESULT = 0.90  # to correct an amount: below this it can be another ability or target
 
 
+# The same rows are compared on every reading, so the answers are kept.
+@lru_cache(maxsize=4096)
 def normalize(s):
     s = re.sub(r'\s+', ' ', s.strip().casefold().replace('’', "'"))
     s = re.sub(r'[|—–~\s]+$', '', s)
     return s.rstrip('.! ')
 
 
+@lru_cache(maxsize=32768)
 def compatible(a, b):
     a, b = normalize(a), normalize(b)
     if a == b:
@@ -37,6 +41,7 @@ def compatible(a, b):
     return SequenceMatcher(None, a, b, autojunk=False).ratio() >= 0.945
 
 
+@lru_cache(maxsize=8192)
 def similarity_without_digits(a, b):
     """How alike two readings are when their numbers are ignored (0 to 1)."""
     a, b = (re.sub(r'[\d,]+', '#', normalize(s)) for s in (a, b))

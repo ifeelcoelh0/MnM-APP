@@ -21,7 +21,7 @@ With beta8 the three whole sessions have 10,617 hits: none with a wrong amount, 
 
 The party was also worked out again from the text of the three sessions, starting only from the name of the user. The app suggested every player and pet that had been set up by hand, and one player who had been forgotten, and nobody else. After accepting them, no result of the original sessions was missing. In most cases the owner of a pet still has to be chosen.
 
-254 tests, on Linux and on Windows.
+259 tests, on Linux and on Windows.
 
 **What this does not prove.** The sessions keep the text that beta7 recognised, not images, so hits that it never recorded are not in the comparison. The font, the background and the distance between rows of the real game are guesses; a very bright moving background is still harder. It has to be confirmed in the game: *Captures dropped* in Sessions should be close to 0.
 

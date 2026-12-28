@@ -11,7 +11,13 @@ import places
 def main():
     folder = places.UPDATES.parent if places.UPDATES else places.HERE / 'data'
     folder.mkdir(parents=True, exist_ok=True)
-    crash = open(folder / 'crash.txt', 'w', encoding='utf-8')
+    crash_file = folder / 'crash.txt'
+    try:  # opening the app again must not lose what happened
+        if crash_file.stat().st_size:
+            crash_file.replace(folder / 'crash_before.txt')
+    except OSError:
+        pass  # there is none, or an app that is already open is using it
+    crash = open(crash_file, 'w', encoding='utf-8')
     faulthandler.enable(crash)
     try:
         runpy.run_path(str(Path(__file__).with_name('app.py')), run_name='__main__')

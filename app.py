@@ -254,6 +254,7 @@ class App:
         self.last_ocr_wall = None
         self.last_frame_age_ms = 0.0
         self.last_drop_at = None
+        self.stopped_by = ''  # the error that ended the reading, until it starts again
         self.last_reconcile_state = 'baseline'
         self._closing = False
         self.updater = Updater(self)
@@ -748,6 +749,7 @@ class App:
             self.status.set('The session was not saved in the history and is still open.')
             return False, None
         self.ask_before_resuming = False
+        self.stopped_by = ''
         self.reconciler.reset()
         self.party_reconciler.reset()
         self.recent_moments.clear()
@@ -778,6 +780,8 @@ class App:
         """What to tell the user about the reading, and whether all is well."""
         if self.unsaved_events:
             return f'{len(self.unsaved_events)} results not saved', False
+        if self.stopped_by:
+            return 'Reading stopped by an error', False
         if not self.capturing:
             return 'Paused' if self.session_started() else 'Not reading', False
         if self.last_drop_at is not None and time.time() - self.last_drop_at < 5:
@@ -1311,6 +1315,7 @@ class App:
         self.window_health = {}
         self.stop_signal=threading.Event()
         self.capturing=True
+        self.stopped_by = ''
         self.last_ocr_wall=None
         self.last_reconcile_state='baseline'
         # One capture and one OCR thread per window, so a burst in the party
@@ -1428,8 +1433,12 @@ class App:
                     # Rows cannot be told apart, so every look costs a full reading:
                     # rest as long as it took and go on with the latest screenshot.
                     stop.wait(min(2.0, result.tesseract_ms / 1000))
+                    skipped = 0
                     while frames.qsize() > 1:
                         frames.get_nowait()
+                        skipped += 1
+                    if skipped:
+                        self.msg_queue.put(('skipped', skipped, generation))
                 if result.lines is None:
                     self.msg_queue.put(('unchanged', window, generation))
                     continue
@@ -1554,6 +1563,7 @@ class App:
             if kind == 'error':
                 self.stop_signal.set()
                 self.capturing = False
+                self.stopped_by = item[1]
                 self.clock.pause(time.time())
                 self.status.set('Error: ' + item[1])
                 log.error('Capture ended: %s', item[1])
@@ -1565,6 +1575,8 @@ class App:
                 if not self.running_windows:
                     self.capturing = False
                     self.clock.pause(time.time())
+            elif kind == 'skipped':
+                self.dropped_frames += item[1]
             elif kind == 'unchanged':
                 self.note_health(item[1], last_ocr_wall=time.time(), last_frame_age_ms=0.0)
             elif kind == 'capture':

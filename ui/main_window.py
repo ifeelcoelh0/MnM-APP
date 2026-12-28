@@ -670,7 +670,7 @@ class SessionsPage(Page):
             self.summary.set(f'The session could not be opened: {record.error}')
             self.totals.show_rows([])
             return
-        text = (f'{record.label}  ·  {fmt_clock(record.duration)} between the first and the last result  ·  '
+        text = (f'{record.label}  ·  {fmt_clock(record.duration)} of reading  ·  '
                 f'{fmt_number(record.events)} events')
         if record.unattributed:
             text += f'  ·  {record.unattributed} without an owner'

@@ -1,4 +1,4 @@
-"""M&M Party Meter v0.8.2 — contextual combat interpretation and durable statistics.
+"""Contextual interpretation of combat text, and durable statistics.
 
 No inferred numerical damage: Event keeps raw OCR, normalized reading and
 provenance so a session can be audited without losing its original evidence.
@@ -362,7 +362,7 @@ def interpret_line(line: str, config: PartyConfig, timestamp: float | None = Non
             amount, problem = parse_amount(heal['amount'])
             if amount is None:
                 status = 'invalid_number'
-                all_fixes.append(f'valor rejeitado: {problem}')
+                all_fixes.append(f'rejected amount: {problem}')
                 continue
             m = HEAL_HEAD.fullmatch(head)
             if m:
@@ -406,7 +406,7 @@ def interpret_line(line: str, config: PartyConfig, timestamp: float | None = Non
         amount, problem = parse_amount(damage['amount'])
         if amount is None:
             status = 'invalid_number'
-            all_fixes.append(f'valor rejeitado: {problem}')
+            all_fixes.append(f'rejected amount: {problem}')
             continue
         school = (damage.groupdict().get('school') or '').strip()
         outgoing = _action_head(head, config)
@@ -773,7 +773,7 @@ class PartyStats:
 
     def flag_amount(self, raw: str, other_reading: str) -> bool:
         """Mark the latest event from `raw` as disputed. Its value is kept."""
-        note = f'releitura diferente: {other_reading}'
+        note = f'another reading: {other_reading}'
         if self.db:
             row = self.db.execute('SELECT id, corrections FROM events WHERE raw=? ORDER BY id DESC LIMIT 1',
                                   (raw,)).fetchone()
