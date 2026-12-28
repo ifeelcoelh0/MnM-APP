@@ -20,7 +20,7 @@ Your history and settings are in `%LOCALAPPDATA%\MnM Companion\data`. Neither up
 
 ## First use
 
-1. **Group**: write the name of your character, choose the class, add the party and set the owner of each pet.
+1. **Group**: write the name of your character, choose the class, and add the party and its pets. You can also leave the party to the app: while it reads, a bar at the top suggests who is in it, their classes and pets, and one click adds them.
 2. **Settings → Game windows**: choose the area of the personal window and of the party window. Include only the text, without the scroll bar.
 3. **Test the reading**: check that the text matches the image.
 4. **Start reading**. Text that was already on screen does not count. The overlay appears.

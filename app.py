@@ -33,6 +33,7 @@ from moments import MomentReader, is_chatter, resist_table
 import native
 import old_data
 import places
+from party_finder import MAX_PARTY, PartyFinder
 from personal import PersonalStats
 import preferences
 from roster import PlayerRoster
@@ -171,6 +172,8 @@ class App:
         self.abilities = AbilityBook(ABILITY_FILE, self.notices, self.catalog,
                                      lambda name: self.config.class_of(name))
         self.moment_reader = MomentReader(self.config, self.catalog)
+        self.finder = PartyFinder(self.catalog)
+        self.suggestions, self._suggested_at = [], None
         self.timers = TimerBoard(self.config, self.catalog)
         self.recent_moments = deque(self.stats.moments(), maxlen=2000)
         self.alerts = Alerts(self.prefs, native.Beeper())
@@ -227,6 +230,7 @@ class App:
         self.roi_scans = 0
         self.full_scans = 0
         self.load_metrics()
+        self.rebuild_finder()
         self.mode = tk.StringVar(value=self.ui_preferences.get('mode', 'DPS 60s') if self.ui_preferences.get('mode') in MODES else 'DPS 60s')
         self.MODES = MODES
         self.me = tk.StringVar(value=self.config.player_name)
@@ -341,7 +345,7 @@ class App:
         if name.casefold() in {n.casefold() for n in members + [self.me.get()]}:
             self.refresh_party_list()
             return
-        if len(members) >= 5:
+        if len(members) >= MAX_PARTY - 1:
             messagebox.showwarning('Party', 'At most 6 characters, including yours.')
             return
         members.append(name)
@@ -377,7 +381,7 @@ class App:
         players = [p.strip() for p in self.other.get().split(',') if p.strip()]
         me = self.me.get().strip() or PLACEHOLDER
         distinct = {n.casefold() for n in players + [me]}
-        if len(players) > 5 or len(distinct) != len(players) + 1:
+        if len(players) >= MAX_PARTY or len(distinct) != len(players) + 1:
             messagebox.showerror('Party', 'Set up at most 6 players, with no repeated names.')
             return
         pets = {}
@@ -474,7 +478,109 @@ class App:
                         'That ability is not in the list, or is not a mez, debuff or buff.')
         self.render()
 
-    def offer_recovery(self, joined: list[str]):
+    def rebuild_finder(self):
+        """What this session already knew about the party, after opening the app."""
+        self.finder.reset()
+        for e in self.stats.iter_events():
+            self.follow_spelling(e)
+        for m in self.recent_moments:
+            if m.kind == 'death':
+                self.finder.add_slain(m.raw)
+        for _, _, line, reason, _ in self.stats.rejected():
+            if reason == 'unconfigured_actor':
+                self.finder.add_line(line)
+
+    def follow_spelling(self, e):
+        name, read = (e.target, e.target_raw) if e.kind == 'incoming' else (e.source, e.source_raw)
+        if read and read.casefold() not in ('you', 'your', 'yourself'):
+            self.finder.add_spelling(name, read)
+
+    def look_for_party(self):
+        """Names that need no question are corrected; the others become suggestions."""
+        state = self.finder.version, self.config
+        if self._suggested_at and (self._suggested_at[0], self._suggested_at[1]) == state:
+            return
+        if self._suggested_at and self._suggested_at[1] is self.config and time.time() - self._suggested_at[2] < 1:
+            return
+        found = self.finder.suggestions(self.config)
+        for s in found:
+            if s.kind == 'spelling' and s.certain:
+                self.finder.dismiss(s)  # once: undoing it by hand is respected
+                self.correct_spelling(s.other, s.name)
+                return  # the rest is looked at again with the new names
+        self._suggested_at = *state, time.time()
+        self.suggestions = found
+        self.main_ui.show_suggestions(found)
+
+    def answer_suggestion(self, suggestion, yes: bool, owner: str = ''):
+        """The user's answer. 'No' is remembered until the end of the session."""
+        s, config = suggestion, self.config
+        if not yes:
+            self.finder.dismiss(s)
+        elif s.kind == 'spelling':
+            self.correct_spelling(s.other, s.name)
+        elif s.kind == 'same':
+            self.change_group([s.other], aliases={**config.aliases, s.name: s.other})
+        elif s.kind == 'player' and len(config.members) < MAX_PARTY:
+            classes = {s.name: s.other, **config.classes} if s.other else config.classes
+            self.change_group([s.name], players=[*config.players, s.name], classes=classes)
+        elif s.kind == 'pet' and owner in config.members:
+            found = self.finder.pet_class(s.name)
+            classes = {owner: found, **config.classes} if found else config.classes
+            self.change_group([s.name], pets={**config.pets, s.name: owner}, classes=classes)
+        self._suggested_at = None
+        self.look_for_party()
+
+    def add_suggested_players(self):
+        """Everybody the game itself called a party member, at once."""
+        for s in [s for s in self.suggestions if s.kind == 'player' and s.certain]:
+            self.answer_suggestion(s, True)
+
+    def change_group(self, joined: list[str], **changes):
+        """A change the user has already confirmed; earlier lines of `joined` count too."""
+        self.save_group(PartyConfig.from_dict({**self.config.to_dict(), **changes}))
+        self.offer_recovery(joined, ask=False)
+        self.refresh_party_list()
+        self.render()
+        self.status.set(f'Group updated: {", ".join(joined)}.')
+
+    def correct_spelling(self, old: str, new: str):
+        """The same player or pet, as the game writes the name."""
+        c = self.config
+        def fix(name):
+            return new if name == old else name
+        aliases = {k: fix(v) for k, v in c.aliases.items() if k.casefold() != new.casefold()}
+        if old.casefold() != new.casefold():
+            aliases[old] = new
+        if not self.save_events():
+            return
+        self.save_group(PartyConfig(fix(c.player_name), [fix(p) for p in c.players],
+                                    {fix(pet): fix(owner) for pet, owner in c.pets.items()}, aliases,
+                                    {fix(p): v for p, v in c.classes.items()}))
+        self.stats.rename_member(old, new)
+        self.abilities.rename(old, new)
+        if old in self.roster.names:
+            self.roster.remove(old)
+            self.roster.add(new)
+        self.rebuild_personal()
+        self.refresh_party_list()
+        self.render()
+        self.status.set(f'{old} is now {new} in Group, as the game writes it.')
+
+    def save_group(self, new: PartyConfig):
+        """Use a changed party and keep it, with the lists that the screens edit."""
+        self.use_config(new)
+        self.me.set(new.player_name)
+        self.other.set(', '.join(new.players))
+        self.pet_map.set(', '.join(f'{pet}={owner}' for pet, owner in new.pets.items()))
+        for name in new.members:
+            self.roster.add(name)
+        try:
+            new.save(CONFIG_FILE)
+        except OSError as exc:
+            self.note_error('Configuration not saved', exc)
+
+    def offer_recovery(self, joined: list[str], ask=True):
         """Someone joined the party late: their earlier lines were kept."""
         try:
             self.save_rejected()
@@ -484,7 +590,7 @@ class App:
                 since = datetime.fromtimestamp(min(e.timestamp for e in events)).strftime('%H:%M')
                 totals = {kind: sum(e.amount for e in events if e.kind == kind)
                           for kind in ('damage', 'healing', 'incoming')}
-                if messagebox.askyesno('Earlier results',
+                if not ask or messagebox.askyesno('Earlier results',
                         f'This session has {len(events)} actions by {", ".join(joined)}, since {since}, '
                         f'read before they joined the party:\n\nDamage {fmt_number(totals["damage"])}  ·  '
                         f'Healing {fmt_number(totals["healing"])}  ·  Taken {fmt_number(totals["incoming"])}'
@@ -645,6 +751,7 @@ class App:
         self.reconciler.reset()
         self.party_reconciler.reset()
         self.recent_moments.clear()
+        self.finder.reset()
         self.timers.clear()
         self.rebuild_personal()
         self.unread_lines.clear()
@@ -726,6 +833,12 @@ class App:
                     self.unsaved_moments.append(moment)
                     self.recent_moments.append(moment)
                     self.follow_moment(moment)
+            for e in events:
+                self.follow_spelling(e)
+            if not events and decision.reason == 'unconfigured_actor':
+                self.finder.add_line(line)
+            if reason in ('death', 'noncombat'):
+                self.finder.add_slain(line)
             for e in parsed:
                 if e.kind == 'damage':
                     self.timers.on_damage(e.target, e.timestamp)
@@ -1420,7 +1533,7 @@ class App:
             return
         try:
             for task in (self.drain_messages, self.save_events, self.refresh_if_due, self.run_shortcuts,
-                         self.follow_game, self.save_state_if_due, self.updater.poll):
+                         self.look_for_party, self.follow_game, self.save_state_if_due, self.updater.poll):
                 try:
                     task()
                 except Exception as exc:

@@ -249,6 +249,15 @@ class AbilityBook:
             del self.pending[actor][ability]
         entries.add(ability)
 
+    def rename(self, old: str, new: str):
+        """What was learned about a character stays with the corrected name."""
+        if old in self.known:
+            self.known.setdefault(new, set()).update(self.known.pop(old))
+            self.dirty = True
+        if old in self.pending:
+            self.pending[new] = {**self.pending.pop(old), **self.pending.get(new, {})}
+            self.dirty = True
+
     def save(self):
         if not self.path or not self.dirty:
             return

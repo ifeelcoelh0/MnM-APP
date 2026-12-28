@@ -24,7 +24,8 @@ MSS (pixels of the saved area)
 5. **Do not merge valid ranks.** `II` and `III` are different. A wrong variant (`Dll`) is only converted when a single rank of the same family is known; otherwise it stays uncertain.
 6. **One attribution for everything.** `PartyStats.attribute_event()` interprets the provenance for the engine and the exports, so the CSV never differs from the ranking.
 7. **Do not count unverified scroll lines.** The partial path `feed_delta` is *fail-closed*: it returns no lines and keeps the baseline. Improving it depends on real tracking per line and on specific tests for identical repeated attacks.
-8. **Keep old sessions.** SQLite backups come before a reset; interface, library and metadata are separate from the counting.
+8. **Suggest, never add.** `PartyFinder` reads the lines of unknown names and asks. Only the spelling of a pet, or the capitals of a name, change without a question, after 10 equal readings in which the configured spelling never appeared.
+9. **Keep old sessions.** SQLite backups come before a reset; interface, library and metadata are separate from the counting.
 
 ## Reading states and diagnostic
 

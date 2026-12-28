@@ -670,6 +670,18 @@ class PartyStats:
             self._memory = [replace(e, owner=new) if e.owner == old else e for e in self._memory]
         self.rebuild()
 
+    def rename_member(self, old: str, new: str):
+        """A player or a pet written wrongly in Group: every result follows the name."""
+        same = old.casefold()
+        if self.db:
+            with self.db:
+                for column in ('owner', 'pet'):
+                    self.db.execute(f'UPDATE events SET {column}=? WHERE {column}=? COLLATE NOCASE', (new, old))
+        else:
+            self._memory = [replace(e, owner=new if e.owner.casefold() == same else e.owner,
+                                    pet=new if e.pet.casefold() == same else e.pet) for e in self._memory]
+        self.rebuild()
+
     def _fold(self, e):
         owner, pet = self.attribute_event(e)
         self._totals[owner][e.kind] += e.amount

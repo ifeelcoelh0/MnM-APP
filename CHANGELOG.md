@@ -1,8 +1,14 @@
 # History of M&M Companion (formerly M&M Party Meter)
 
-## v0.9.0-beta8: Every hit keeps its own amount
+## v0.9.0-beta8: Every hit keeps its own amount, and the app knows who is in the party
 
-Fixes what three long sessions in the game showed.
+Fixes what three long sessions in the game showed, and does more of the Group page by itself.
+
+**Party**
+- The app works out who is in the party, their classes and their pets from the combat windows, and asks in a bar at the top of the window. One click adds them, and what they had already done in the session counts. "No" is remembered until the session ends.
+- A pet written differently from the game is corrected by itself, with everything it had done. For a player, and for a name that looks like a bad reading of another, the app asks first.
+- Choosing a class with pets shows the field for the name of the pet right there.
+- **Looks like Monk. Use it**: the class the app suspects is now a button. Sanctified Weapon no longer counts as a sign of a Cleric, because it shows under the name of whoever strikes with it.
 
 **Reading**
 - Similar hits no longer swap amounts. The rows of the game are not a whole number of pixels apart, and the app sometimes took a new hit for the one before it. That also made it read the same rows many more times than needed, which delayed the reading and dropped captures. Every row is still read at least twice.

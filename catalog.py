@@ -222,12 +222,20 @@ class Catalog:
             return near[0][1]
         return None
 
+    # Blessings that show under the name of whoever strikes with them.
+    SHARED = {'Sanctified Weapon', 'Damage Shield'}
+
+    @property
+    def pet_classes(self) -> set[str]:
+        """Classes with an ability to call or strengthen a pet of their own."""
+        return {a.class_name for a in self.abilities if a.category == 'pet' and a.class_name}
+
     def suggest_class(self, names) -> str:
         """Class that explains the names, when two of them exist in no other."""
         votes = defaultdict(int)
-        for entries in {found[0].name: found for n in names if (found := self.find(n))}.values():
-            classes = {a.class_name for a in entries if a.class_name}
-            if len(classes) == 1:
+        for name, entries in {found[0].name: found for n in names if (found := self.find(n))}.items():
+            classes = {a.class_name for a in entries if a.class_name and a.status != 'removed'}
+            if len(classes) == 1 and name not in self.SHARED:
                 votes[classes.pop()] += 1
         ranked = sorted(votes.items(), key=lambda kv: -kv[1])
         if ranked and ranked[0][1] >= 2 and (len(ranked) == 1 or ranked[1][1] * 3 <= ranked[0][1]):
