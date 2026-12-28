@@ -105,6 +105,7 @@ class Names(unittest.TestCase):
         strike = 'Celestial Strike III hits a tundra wolf for 80 points of damage.'
         expected = 'Celestial Strike III', 'a tundra wolf', 80
         self.assertEqual(self.read(f'Grolms {strike}'), [('Grolm', *expected)])
+        self.assertEqual(self.read(f'Grolm"s {strike}'), [('Grolm', *expected)])
         self.assertEqual(self.read(f'Kobos {strike}'), [('Kobo', *expected)])
         self.assertEqual(self.read('Grolms Strike hits a cat for 9 points of damage.'), [('Grolm', 'Strike', 'a cat', 9)])
         self.assertEqual(self.read('Grolms Holy Light heals You for 12 Health.'), [('Grolm', 'Holy Light', 'You', 12)])

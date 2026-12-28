@@ -10,7 +10,7 @@ Fixes what three long sessions in the game showed.
 - When the same few hits come twice in a row, the new ones are no longer taken for old ones.
 
 **Names**
-- `Grolms Holy Strike hits...`, with the apostrophe lost in the reading, counts for Grolm. It never applies when somebody in the group is really called Grolms.
+- `Grolms Holy Strike hits...`, with the apostrophe lost in the reading, or read as a quotation mark, counts for Grolm. It never applies when somebody in the group is really called Grolms.
 - A rank read as `LIL`, `IL]` or `IIT` is III, when that player is known to have the ability at rank III.
 
 **Sessions**

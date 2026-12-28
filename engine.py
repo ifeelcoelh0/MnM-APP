@@ -322,6 +322,7 @@ def normalize_combat_text(text: str) -> str:
     """
     text = re.sub(r'(?<=[a-z])\.(?=[a-z])', ' ', text)  # 'hits.a wolf': a speck of the background
     text = re.sub(r'\bfor(?=[0-9][0-9,]*\s+[A-Za-z])', 'for ', text)  # 'for71 points': only the space is missing
+    text = re.sub(r'(?<=[A-Za-z])["“”‘`´](?=s\s)', "'", text)  # 'Grolm"s Rend'
     return re.sub(r"^[|«‘\s]+(?=(?:You\b|Your\b|[A-Za-z][\w'-]+\b))", "", text)
 
 
