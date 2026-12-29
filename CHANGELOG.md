@@ -1,5 +1,31 @@
 # History of M&M Companion (formerly M&M Party Meter)
 
+## v0.9.0-beta10: Read with the letters of the game
+
+- Lines are read by comparing them with the letters of the game itself, pixel by pixel. A line that this cannot explain in full goes to Tesseract, as before. It needs a black chat background and text that is not very small.
+- Two to six times quicker to read, and names, commas and ranks come out exact.
+- The size of the text is found by itself. **Settings → Diagnostic → Technical details** shows it, and how many lines were read each way.
+- In a very small window, a line below the end of a split message could count twice in a burst. Fixed.
+
+The reader is adapted from Battleglass, with its author's permission.
+
+## v0.9.0-beta9: Every hit counts once
+
+**Reading**
+- **Bursts.** When a group heal or a big pull filled the window, the app lost track, waited two readings and left those lines out. It now follows a burst that leaves only one known line on screen, or none.
+- **Scrolling the chat back** no longer counts old hits again. The app remembers the last 300 lines of each window, says *Chat scrolled back*, and goes on from the newest line when it is on screen again.
+- **Another tab and back**: the lines that came in the meantime count once, if they are still on screen, and the old ones do not count again.
+
+**Counting**
+- Damage that *bleeds* or *burns* the target (`Barbed Wound bleeds a wolf for 12 points of Bleed Damage`) now counts. *Bleeds* was left out completely.
+- `with their bow` and `with their offhand` are no longer part of the enemy's name. Off-hand blows of an enemy on somebody in the party now count as damage taken.
+
+**Timers**
+- Two enemies with the same name have a timer each: `a gnoll` and `a gnoll (2)`. An effect repeated with more than half of its time left is taken for a second enemy; later than that, for the same one renewed. Both are marked as estimated, because the game does not say which is which.
+
+**Diagnostic**
+- **Settings → Diagnostic → Record the images that are read**, off by default. It keeps the images of the chosen areas, and what was read in each, in a folder on this computer, up to 500 MB each time. Nothing is sent anywhere.
+
 ## v0.9.0-beta8: Every hit keeps its own amount, and the app knows who is in the party
 
 Fixes what three long sessions in the game showed, and does more of the Group page by itself.

@@ -29,7 +29,7 @@ class Alerts:
     def check(self, timers, now: float):
         alive = set()
         for t in timers:
-            key = (t.ability, t.target, t.started)
+            key = (t.ability, t.label, t.started)
             alive.add(key)
             if key in self._warned or not self.is_low(t, now):
                 continue
@@ -38,7 +38,7 @@ class Alerts:
                 continue
             wanted = self.prefs['alert_mez'] if t.group == 'mez' else t.group == 'buff' and self.prefs['alert_buff']
             if wanted:
-                self.raise_alert('ending', f'{t.ability} ending: {t.target}', now)
+                self.raise_alert('ending', f'{t.ability} ending: {t.label}', now)
         self._warned &= alive
 
     def on_moment(self, m, player: str, broken_mez, now: float):
@@ -48,4 +48,4 @@ class Alerts:
         if m.kind == 'resist' and m.actor == player and self.prefs['alert_resist']:
             self.raise_alert('resist', f'{m.ability} resisted: {m.target}', now)
         elif broken_mez and self.prefs['alert_mez']:
-            self.raise_alert('broken', f'{broken_mez.ability} broken: {broken_mez.target}', now)
+            self.raise_alert('broken', f'{broken_mez.ability} broken: {broken_mez.label}', now)

@@ -61,7 +61,9 @@ TAIL_SHORT = re.compile(r'^(.+?) for ' + NUMBER + r'\s*(?:dmg|damage)' + TERMINA
 TAIL_HEAL = re.compile(r'^(.+?) for ' + NUMBER + r'\s*(?:Health|HP|points? of health)' + TERMINATOR + r'$', re.I)
 # Greedy: in 'Your Heal heals Grolm' the last one is the verb.
 HEAL_HEAD = re.compile(r'^(?P<actor>.+)\s+heals?\s+(?P<target>.+)$', re.I)
-ACTION = r'hits?|slash(?:es)?|stabs?|pierces?|throws?|shoots?|bites?|strikes?|kicks?|punches?|smashes?|burns?|claws?|bashes?|crushes?|rends?|mauls?|whacks?|smacks?|slashes?|slices?|gouges?|blasts?|attacks?|drains?'
+ACTION = r'hits?|bleeds?|slash(?:es)?|stabs?|pierces?|throws?|shoots?|bites?|strikes?|kicks?|punches?|smashes?|burns?|claws?|bashes?|crushes?|rends?|mauls?|whacks?|smacks?|slashes?|slices?|gouges?|blasts?|attacks?|drains?'
+# 'slashes a wolf with their offhand': the weapon is not part of the name.
+WEAPON = re.compile(r'\s+with (?:their|your|his|her|its) [a-z]+$', re.I)
 ACTION_RE = re.compile(r'^(?P<actor>.+)\s+(?P<verb>' + ACTION + r')\s+(?P<target>.+)$', re.I)
 VERB_NORMALIZE = {'slashes': 'Slash', 'slash': 'Slash', 'pierces': 'Pierce', 'pierce': 'Pierce',
                   'hits': 'Hit', 'hit': 'Hit', 'bites': 'Bite', 'bite': 'Bite',
@@ -249,7 +251,7 @@ def _action_head(head: str, config: PartyConfig):
                 return None
             actor_raw, remainder = m.group(1), m.group(2)
             # 'Grolms Holy Strike hits a cat': an ability between name and verb.
-            if re.match(r'(?!hits?\s)\S.*?\shits?\s', remainder, re.I):
+            if re.match(r'(?!(?:hits?|bleeds|burns)\s)\S.*?\s(?:hits?|bleeds|burns)\s', remainder, re.I):
                 actor = config.lost_apostrophe(actor_raw)
                 spell = actor is not None
         actor = actor or config.resolve_ocr_actor(actor_raw)
@@ -259,9 +261,10 @@ def _action_head(head: str, config: PartyConfig):
         tokens = remainder.split(' ')
         # Spell names often *contain* action verbs (Shadow Strike, Shield Bash,
         # Slash etc.). Prefer the explicit hit clause over a word in the name.
-        for i in range(1, len(tokens) - 1):
-            verb = tokens[i].casefold()
-            if verb in ('hits', 'hit'):
+        # Damage over time bleeds or burns the target instead.
+        for verbs in (('hits', 'hit'), ('bleeds', 'burns')):
+            i = next((i for i in range(1, len(tokens) - 1) if tokens[i].casefold() in verbs), None)
+            if i:
                 return actor, ' '.join(tokens[:i]).strip(), ' '.join(tokens[i+1:]).strip(), actor_raw
         return None
     tokens = remainder.split(' ', 1)
@@ -402,7 +405,7 @@ def interpret_line(line: str, config: PartyConfig, timestamp: float | None = Non
             elif re.search(r'\bfor\s+[^ ]+\s+(?:points|paints|pounts)', s, re.I):
                 status = 'numeric_or_syntax'
             continue
-        head = damage.group(1)
+        head = WEAPON.sub('', damage.group(1))
         amount, problem = parse_amount(damage['amount'])
         if amount is None:
             status = 'invalid_number'

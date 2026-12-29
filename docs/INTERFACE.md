@@ -32,4 +32,4 @@ Rules:
 
 ## Reading the windows
 
-`ocr_source.Ink` separates the lines by the shape of the letters; `RowMemory` decides which lines still need reading; `ocr_engine.Engine` talks to `ocr_worker.py`, one process per window with Tesseract loaded, and falls back to `tesseract.exe` if it fails. `reconciler.join_wrapped` joins the messages that the game splits into several lines.
+`ocr_source.Ink` separates the lines by the shape of the letters; `RowMemory` decides which lines still need reading; `letters.Letters` reads them with the program in `letters/`, one per window, and leaves the rest to Tesseract; `ocr_engine.Engine` talks to `ocr_worker.py`, one process per window with Tesseract loaded, and falls back to `tesseract.exe` if it fails. `reconciler.join_wrapped` joins the messages that the game splits into several lines.

@@ -11,7 +11,7 @@ CHOICES = {  # key: (allowed values, default)
 SWITCHES = {
     'show_timers': True, 'show_party': True, 'only_with_game': False,
     'sound': True, 'alert_mez': True, 'alert_resist': True, 'alert_buff': False, 'show_estimated': True,
-    'check_updates': True,
+    'check_updates': True, 'record_images': False,
 }
 SHORTCUTS = {'size': 'Ctrl+Alt+O', 'pause': 'Ctrl+Alt+P', 'new_session': 'Ctrl+Alt+N'}
 OLD_SIZES = {'Pequeno': 'Small', 'Médio': 'Medium', 'Grande': 'Large'}

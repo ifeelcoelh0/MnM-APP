@@ -24,7 +24,9 @@ from catalog import CLASSES, Catalog, read_import
 from alerts import Alerts
 from engine import OLD_PLACEHOLDER, PLACEHOLDER, Event, NewerDatabase, PartyConfig, PartyStats, interpret_line
 from safe_store import InstanceLock, read_json, set_aside, write_json
+from letters import Letters
 from reconciler import Reconciler, join_wrapped
+from recorder import Recorder
 from ocr_source import OCRReader, OCR_TIMEOUT_S, AUTO_PROFILE, PROFILES, FrameChangeDetector
 from session_history import read_archive
 from session_lifecycle import archive_and_rotate, finish_interrupted_rotation, SessionClock
@@ -52,6 +54,7 @@ UI_FILE = DATA / 'ui.json'
 ROSTER_FILE = DATA / 'players.json'
 ABILITY_FILE = DATA / 'abilities.json'
 CATALOG_FILE = DATA / 'habilidades_importadas.json'  # name of the Portuguese versions, kept so their imports still open
+RECORDINGS = DATA / 'recordings'
 CLOCK_FILE = DATA / 'current_session.meta.json'
 LOCK_FILE = DATA / 'app.lock'
 MAX_REREADS, REREAD_EVERY_S = 8, 0.5  # of a screen that stopped changing
@@ -195,6 +198,7 @@ class App:
         self.running_windows: set[str] = set()
         self.frame_queues: list[queue.Queue] = []
         self.window_health: dict[str, dict] = {}
+        self.recorder: Recorder | None = None
         self.raw_debug = deque(maxlen=500)  # volatile unless the user explicitly exports it
         self.dropped_frames = 0
         self.queue_wait_ms = 0.0
@@ -221,6 +225,7 @@ class App:
         self._last_clock_save = 0.0
         self.frames = 0
         self.avg_ocr_ms = 0.0
+        self.read_by = {}  # window: rows read with the letters of the game, rows by Tesseract, size of the text
         self.ocr_samples: list[float] = []
         self.ocr_calls = 0
         self.skipped_unchanged = 0
@@ -308,6 +313,8 @@ class App:
             self.stats.window_s = value
         elif key == 'fight_idle':
             self.rebuild_personal()
+        elif key == 'record_images' and self.capturing:
+            self.start_recording()
         elif self.overlay and key == 'overlay_size' and not self.overlay.hidden:
             self.overlay.rebuild()
         self.save_preferences_soon()
@@ -792,6 +799,8 @@ class App:
             return 'Data out of date', False
         if self.last_reconcile_state in ('uncertain-no-overlap', 'rebaseline-after-loss', 'uncertain-incremental'):
             return 'Uncertain count', False
+        if self.last_reconcile_state == 'scrolled-back':
+            return 'Chat scrolled back', False
         return 'Reading', True
 
     def window_states(self) -> dict[str, tuple[str, bool]]:
@@ -808,6 +817,8 @@ class App:
                 states[window] = 'Delayed', False
             elif health.get('last_reconcile_state') in ('uncertain-no-overlap', 'rebaseline-after-loss'):
                 states[window] = 'Uncertain', False
+            elif health.get('last_reconcile_state') == 'scrolled-back':
+                states[window] = 'Scrolled back', False
             else:
                 states[window] = 'Reading', True
         return states
@@ -1056,13 +1067,20 @@ class App:
             self.overlay.show_timers(self.view)
             self.overlay.refresh_style()
 
+    def reader_text(self) -> str:
+        """How much each window was read with the letters of the game, since the reading started."""
+        parts = [f'{TITLES[window]} {letters} of {letters + tesseract} (size {size:.2f})' if size else
+                 f'{TITLES[window]} none of {tesseract}' for window, (letters, tesseract, size) in sorted(self.read_by.items())]
+        return f'Rows read with the letters of the game: {", ".join(parts) or "not started"}'
+
     def diagnostic_text(self) -> str:
         samples = sorted(self.ocr_samples)
         p95 = samples[min(len(samples) - 1, int(len(samples) * 0.95))] if samples else 0
         return (f'Events: {self.stats.event_count} | Captures: {self.frames} | Readings: {self.ocr_calls} | '
                 f'Unchanged: {self.skipped_unchanged}\n'
-                f'Tesseract mean/p95: {self.avg_ocr_ms:.0f}/{p95:.0f} ms | '
+                f'Reading mean/p95: {self.avg_ocr_ms:.0f}/{p95:.0f} ms | '
                 f'Capture: {self.avg_capture_ms:.1f} ms | Preparation: {self.avg_preparation_ms:.1f} ms\n'
+                f'{self.reader_text()}\n'
                 f'Lost continuity: {self.reconciler.uncertain_frames}, party {self.party_reconciler.uncertain_frames} | '
                 f'Queue: {self.pending_frames} | Captures dropped: {self.dropped_frames} | '
                 f'Wait in queue: {self.queue_wait_ms:.0f} ms\n'
@@ -1133,7 +1151,9 @@ class App:
              filetypes=[('JSON', '*.json')])
         if not path: return
         self.save_record()
-        payload = {'version': APP_VERSION, 'ocr_strategy': 'full-only, automatic scale',
+        payload = {'version': APP_VERSION, 'ocr_strategy': 'letters of the game, then Tesseract',
+                   'read_by': {TITLES[window]: dict(zip(('letters', 'tesseract', 'size'), counts))
+                               for window, counts in self.read_by.items()},
                    'totals': self.get_report(),
                    'metrics': {'screenshots': self.frames, 'ocr_calls': self.ocr_calls,
                    'roi_scans': self.roi_scans, 'full_scans': self.full_scans,
@@ -1294,7 +1314,33 @@ class App:
         self.running_windows.clear()
         self.generation += 1
         self.capturing = False
+        self.stop_recording()
         return True
+
+    def start_recording(self):
+        """Only while reading, and only if the user turned it on in Settings."""
+        self.stop_recording()
+        if not self.prefs['record_images']:
+            return
+        try:
+            self.recorder = Recorder(RECORDINGS, {'version': APP_VERSION, 'windows': self.regions(),
+                                                  'party': self.config.to_dict()},
+                                     on_end=lambda exc: self.msg_queue.put(
+                                         ('worker_warning', 'Recording stopped', exc, self.generation)))
+        except OSError as exc:
+            self.note_error('Recording not started', exc)
+
+    def stop_recording(self):
+        if self.recorder:
+            self.recorder.close()
+            self.recorder = None
+
+    def open_recordings(self):
+        try:
+            RECORDINGS.mkdir(parents=True, exist_ok=True)
+            os.startfile(str(RECORDINGS))
+        except (OSError, AttributeError) as exc:
+            messagebox.showinfo('Recordings', f'The recordings are in:\n{RECORDINGS}\n\n{exc}')
 
     def toggle_live(self):
         self.toggle_run()
@@ -1309,6 +1355,7 @@ class App:
             return False
         if not self.stop_worker(wait=True):
             return False
+        self.start_recording()
         self.reconciler.restart() # Do not recount old text on resume.
         self.party_reconciler.restart()
         self.timers.on_reading_gap()
@@ -1408,7 +1455,7 @@ class App:
         reader = None
         try:
             reader = OCRReader(exe, profile, detect_unchanged=False, incremental=incremental, reuse_rows=True,
-                               legible=self.is_legible)
+                               legible=self.is_legible, letters=Letters())
             failures = 0
             # After a stop, finish the last screenshots already taken: they hold
             # the final attacks before the pause.
@@ -1439,9 +1486,13 @@ class App:
                         skipped += 1
                     if skipped:
                         self.msg_queue.put(('skipped', skipped, generation))
+                recorder = self.recorder
+                if recorder:
+                    recorder.add(window, timestamp, image if ratio >= reader.detector.threshold else None, result.lines)
                 if result.lines is None:
                     self.msg_queue.put(('unchanged', window, generation))
                     continue
+                self.read_by[window] = reader.memory.read_by
                 result.check_ms = check_ms
                 result.changed_pixels = ratio
                 self.msg_queue.put(('scan', result, timestamp, wait_ms, window, generation))
@@ -1465,7 +1516,7 @@ class App:
         for name in values:
             seen = [h[name] for h in both if name in h]
             if name == 'last_reconcile_state':
-                worse = next((v for v in seen if v.startswith(('uncertain', 'rebaseline'))), values[name])
+                worse = next((v for v in seen if v.startswith(('uncertain', 'rebaseline', 'scrolled'))), values[name])
             else:
                 worse = min(seen) if name == 'last_ocr_wall' else max(seen)
             setattr(self, name, worse)
@@ -1498,6 +1549,8 @@ class App:
         decisions = []
         conflicts = list(reconciler.conflicts)
         count = self.ingest_lines(new_lines, timestamp=timestamp, diagnostics=decisions, window=window)
+        if window != PARTY and quality == 'returned' and new_lines:
+            self.timers.on_reading_gap()  # these lines came while another tab was open
         for counted, reading in conflicts:
             self.audit_counts['uncertain_amount'] += 1
             try:

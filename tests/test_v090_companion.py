@@ -238,8 +238,16 @@ class Timers(unittest.TestCase):
     def test_same_name_and_death_are_estimates_for_common_monsters(self):
         self.say('a bat has been mesmerized.', 100.0)
         self.say('a bat has been mesmerized.', 110.0)
-        timer, = self.board.active(110.0)
-        self.assertEqual((timer.remaining(110.0), timer.reasons), (30, [timers.SAME_NAME]))
+        first, second = self.board.active(110.0)
+        self.assertEqual([(t.remaining(110.0), t.label, t.reasons) for t in (first, second)],
+                         [(20, 'a bat', [timers.SAME_NAME]), (30, 'a bat (2)', [timers.SAME_NAME])])
+        self.say('a bat awakens.', 110.5)
+        self.assertEqual([t.label for t in self.board.active(110.5)], ['a bat (2)'])
+        self.say('a bat has been mesmerized.', 130.0)  # repeated near its end: the same one
+        timer, = self.board.active(130.0)
+        self.assertEqual((timer.remaining(130.0), timer.label), (30, 'a bat (2)'))
+        self.board.clear()
+        self.say('a bat has been mesmerized.', 110.0)
         self.say('a bat has been slain by Grolm.', 111.0)
         self.assertIn(timers.MAY_HAVE_DIED, self.board.active(112.0)[0].reasons)
         self.say('Lord Bat has been mesmerized.', 112.0)

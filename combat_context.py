@@ -80,7 +80,7 @@ def repair_damage_grammar(s: str) -> tuple[str, list[str]]:
     return _DAMAGE_TAIL.sub(replace, s), fixes
 
 
-VERBS = ('hits', 'hit', 'slashes', 'slash', 'stabs', 'stab', 'pierces', 'pierce',
+VERBS = ('hits', 'hit', 'bleeds', 'bleed', 'slashes', 'slash', 'stabs', 'stab', 'pierces', 'pierce',
          'throws', 'throw', 'shoots', 'shoot', 'bites', 'bite', 'strikes', 'strike',
          'kicks', 'kick', 'punches', 'punch', 'smashes', 'smash', 'burns', 'burn',
          'claws', 'claw', 'bashes', 'bash', 'crushes', 'crush', 'rends', 'rend',
