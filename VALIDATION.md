@@ -1,3 +1,28 @@
+# Validation of v0.9.0-beta9
+
+What changed is which lines are taken for new, so that is what was measured. **It was not tried in the game.**
+
+**Things done to the log.** The messages of three real sessions (text only) went through simulated windows of 8, 12 and 18 lines, with 82,914 results in each test:
+
+| | Beta8, missing | Beta8, repeated | Beta9, missing | Beta9, repeated |
+| --- | ---: | ---: | ---: | ---: |
+| Nothing special | 5 | 0 | 0 | 0 |
+| Bursts of about a whole window, 1 in 20 images | 24,567 | 1 | 623 | 0 |
+| Scrolling back and down again | 1,365 | 10,011 | 4 | 0 |
+| Another tab and back | 8,636 | 1 | 26 | 0 |
+| Scrolling and tabs together | 6,936 | 8,024 | 32 | 94 |
+| One line in 50 misread | 84 | 0 | 68 | 11 |
+
+These are far more bursts and scrolling than in a real session. Part of what is still missing in the bursts was never on screen in any image. The last row is the price: a misread line repeats a result about once in 7,500.
+
+**Recordings of another meter.** Three recordings of real fights, shared privately by its author, with the totals known: 20,868 of 20,868 damage, the same for each player. Beta8 counted 20,174. Beta9 was corrected while looking at them, so they are not independent proof.
+
+**With Tesseract**, on drawings of the same sessions, in 9 parts of 4 minutes with small windows (6 or 8 lines): no result was lost or repeated that beta8 had right, and one burst that beta8 missed lost 10 results instead of 16.
+
+The limits of the drawings are those described for beta8, below.
+
+---
+
 # Validation of v0.9.0-beta8
 
 The messages of three real sessions in the game (128 minutes, two windows) were drawn again in a simulated window that scrolls, and read with the code of the app and real Tesseract 5.3.4 on Linux. The rows are 17.4 pixels apart and the background moves. The time each reading takes was set so that beta7 behaves as it did in the third session.

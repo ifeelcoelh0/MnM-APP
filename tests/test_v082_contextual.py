@@ -66,7 +66,7 @@ class ContextualInterpretation(unittest.TestCase):
         self.assertEqual((ev[0].source,ev[0].amount,ev[0].ability),('Jumel',29,'Pierce'))
         ev=parse_line('Jumel slashes a bat with their offhand for 28 points of damage.',c)
         self.assertEqual((ev[0].source,ev[0].amount),('Jumel',28))
-        self.assertEqual(ev[0].target,'a bat with their offhand')  # current field retains full target phrase
+        self.assertEqual(ev[0].target,'a bat')
 
     def test_unambiguous_target_resolves_incoming_and_healing(self):
         incoming=parse_line('a trusted oathkeeper hits Gralm for 79 points of damage (9 absorbed).',CFG,100)[0]

@@ -67,7 +67,7 @@ class Warnings(unittest.TestCase):
         self.alerts = Alerts(self.prefs, self.heard.append)
 
     def test_each_mez_warns_once(self):
-        t = mock.Mock(ability='Mesmerize', target='a bat', started=100.0, group='mez')
+        t = mock.Mock(ability='Mesmerize', target='a bat', label='a bat', started=100.0, group='mez')
         t.remaining = lambda now: max(0, 130 - now)
         for now in (120, 125, 126, 129):
             self.alerts.check([t], now)

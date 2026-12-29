@@ -25,6 +25,7 @@ from alerts import Alerts
 from engine import OLD_PLACEHOLDER, PLACEHOLDER, Event, NewerDatabase, PartyConfig, PartyStats, interpret_line
 from safe_store import InstanceLock, read_json, set_aside, write_json
 from reconciler import Reconciler, join_wrapped
+from recorder import Recorder
 from ocr_source import OCRReader, OCR_TIMEOUT_S, AUTO_PROFILE, PROFILES, FrameChangeDetector
 from session_history import read_archive
 from session_lifecycle import archive_and_rotate, finish_interrupted_rotation, SessionClock
@@ -52,6 +53,7 @@ UI_FILE = DATA / 'ui.json'
 ROSTER_FILE = DATA / 'players.json'
 ABILITY_FILE = DATA / 'abilities.json'
 CATALOG_FILE = DATA / 'habilidades_importadas.json'  # name of the Portuguese versions, kept so their imports still open
+RECORDINGS = DATA / 'recordings'
 CLOCK_FILE = DATA / 'current_session.meta.json'
 LOCK_FILE = DATA / 'app.lock'
 MAX_REREADS, REREAD_EVERY_S = 8, 0.5  # of a screen that stopped changing
@@ -195,6 +197,7 @@ class App:
         self.running_windows: set[str] = set()
         self.frame_queues: list[queue.Queue] = []
         self.window_health: dict[str, dict] = {}
+        self.recorder: Recorder | None = None
         self.raw_debug = deque(maxlen=500)  # volatile unless the user explicitly exports it
         self.dropped_frames = 0
         self.queue_wait_ms = 0.0
@@ -308,6 +311,8 @@ class App:
             self.stats.window_s = value
         elif key == 'fight_idle':
             self.rebuild_personal()
+        elif key == 'record_images' and self.capturing:
+            self.start_recording()
         elif self.overlay and key == 'overlay_size' and not self.overlay.hidden:
             self.overlay.rebuild()
         self.save_preferences_soon()
@@ -792,6 +797,8 @@ class App:
             return 'Data out of date', False
         if self.last_reconcile_state in ('uncertain-no-overlap', 'rebaseline-after-loss', 'uncertain-incremental'):
             return 'Uncertain count', False
+        if self.last_reconcile_state == 'scrolled-back':
+            return 'Chat scrolled back', False
         return 'Reading', True
 
     def window_states(self) -> dict[str, tuple[str, bool]]:
@@ -808,6 +815,8 @@ class App:
                 states[window] = 'Delayed', False
             elif health.get('last_reconcile_state') in ('uncertain-no-overlap', 'rebaseline-after-loss'):
                 states[window] = 'Uncertain', False
+            elif health.get('last_reconcile_state') == 'scrolled-back':
+                states[window] = 'Scrolled back', False
             else:
                 states[window] = 'Reading', True
         return states
@@ -1294,7 +1303,33 @@ class App:
         self.running_windows.clear()
         self.generation += 1
         self.capturing = False
+        self.stop_recording()
         return True
+
+    def start_recording(self):
+        """Only while reading, and only if the user turned it on in Settings."""
+        self.stop_recording()
+        if not self.prefs['record_images']:
+            return
+        try:
+            self.recorder = Recorder(RECORDINGS, {'version': APP_VERSION, 'windows': self.regions(),
+                                                  'party': self.config.to_dict()},
+                                     on_end=lambda exc: self.msg_queue.put(
+                                         ('worker_warning', 'Recording stopped', exc, self.generation)))
+        except OSError as exc:
+            self.note_error('Recording not started', exc)
+
+    def stop_recording(self):
+        if self.recorder:
+            self.recorder.close()
+            self.recorder = None
+
+    def open_recordings(self):
+        try:
+            RECORDINGS.mkdir(parents=True, exist_ok=True)
+            os.startfile(str(RECORDINGS))
+        except (OSError, AttributeError) as exc:
+            messagebox.showinfo('Recordings', f'The recordings are in:\n{RECORDINGS}\n\n{exc}')
 
     def toggle_live(self):
         self.toggle_run()
@@ -1309,6 +1344,7 @@ class App:
             return False
         if not self.stop_worker(wait=True):
             return False
+        self.start_recording()
         self.reconciler.restart() # Do not recount old text on resume.
         self.party_reconciler.restart()
         self.timers.on_reading_gap()
@@ -1439,6 +1475,9 @@ class App:
                         skipped += 1
                     if skipped:
                         self.msg_queue.put(('skipped', skipped, generation))
+                recorder = self.recorder
+                if recorder:
+                    recorder.add(window, timestamp, image if ratio >= reader.detector.threshold else None, result.lines)
                 if result.lines is None:
                     self.msg_queue.put(('unchanged', window, generation))
                     continue
@@ -1465,7 +1504,7 @@ class App:
         for name in values:
             seen = [h[name] for h in both if name in h]
             if name == 'last_reconcile_state':
-                worse = next((v for v in seen if v.startswith(('uncertain', 'rebaseline'))), values[name])
+                worse = next((v for v in seen if v.startswith(('uncertain', 'rebaseline', 'scrolled'))), values[name])
             else:
                 worse = min(seen) if name == 'last_ocr_wall' else max(seen)
             setattr(self, name, worse)
@@ -1498,6 +1537,8 @@ class App:
         decisions = []
         conflicts = list(reconciler.conflicts)
         count = self.ingest_lines(new_lines, timestamp=timestamp, diagnostics=decisions, window=window)
+        if window != PARTY and quality == 'returned' and new_lines:
+            self.timers.on_reading_gap()  # these lines came while another tab was open
         for counted, reading in conflicts:
             self.audit_counts['uncertain_amount'] += 1
             try:

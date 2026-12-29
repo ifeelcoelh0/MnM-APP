@@ -111,7 +111,7 @@ class Corrections(unittest.TestCase):
         old = [hit(n) for n in (47, 71, 23, 34)]
         r.feed(old)
         self.assertEqual(r.feed([*old, hit(27), hit(59)])[0], [hit(27), hit(59)])
-        self.assertEqual(r.feed(old), ([], 'unclear'))
+        self.assertEqual(r.feed(old)[0], [])
         self.assertEqual(r.feed([*old, hit(27), hit(59), hit(6)])[0], [hit(6)])
 
     def test_two_equal_attacks_in_a_row_are_two(self):

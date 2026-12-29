@@ -8,7 +8,7 @@ real formats can be collected.
 from __future__ import annotations
 import re
 
-from engine import TIME_PREFIX, Moment, normalize_combat_text
+from engine import TIME_PREFIX, WEAPON, Moment, normalize_combat_text
 
 KINDS = {'miss': 'Missed', 'absorb': 'Absorbed', 'fizzle': 'Fizzled', 'resist': 'Resisted', 'immune': 'Immune',
          'interrupt': 'Interrupted', 'cast': 'Cast', 'effect_start': 'Effect began', 'effect_end': 'Effect ended',
@@ -86,7 +86,7 @@ class MomentReader:
                     ability = ability.capitalize()
                 elif abilities and ability:
                     ability = abilities.normalize(actor, ability)[0]
-                return Moment(timestamp, kind, actor, ability, self._person(parts.get('target') or ''),
+                return Moment(timestamp, kind, actor, ability, self._person(WEAPON.sub('', parts.get('target') or '')),
                               line.strip(), certainty, window)
         return None
 

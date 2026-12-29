@@ -785,6 +785,11 @@ class SettingsPage(Page):
         tech = self.section('Diagnostic')
         button(tech.row('Export diagnostic', 'To investigate wrong readings.'), 'Export...',
                app.export_diagnostic).pack(side='right')
+        line = tech.row('Record the images that are read', 'To find out why something was misread. They stay on this '
+                        'computer, up to 500 MB each time.')
+        self.controls['record_images'] = Switch(line, prefs['record_images'], lambda on: app.set_pref('record_images', on))
+        self.controls['record_images'].pack(side='right')
+        button(line, 'Open folder', app.open_recordings).pack(side='right', padx=t.px(8))
         line = tech.row('Tesseract', 'The program that reads the text on screen.')
         button(line, 'Browse...', app.pick_tesseract).pack(side='right')
         ttk.Entry(line, textvariable=app.tesseract, width=44, font=t.font(13)).pack(side='right', padx=t.px(8))

@@ -33,10 +33,15 @@ class Timer:
     duration: int | None  # None: unknown, so only the elapsed time is shown
     breaks_on_damage: bool = False
     reasons: list[str] = field(default_factory=list)
+    number: int = 1  # more than one target with this name
 
     @property
     def estimated(self) -> bool:
         return bool(self.reasons) or self.duration is None
+
+    @property
+    def label(self) -> str:
+        return self.target if self.number == 1 else f'{self.target} ({self.number})'
 
     def doubt(self, reason: str):
         if reason not in self.reasons:
@@ -51,7 +56,7 @@ class Timer:
 
     def view(self, now: float) -> dict:
         """What any screen needs to draw this timer."""
-        return {'group': self.group, 'ability': self.ability, 'target': self.target, 'duration': self.duration,
+        return {'group': self.group, 'ability': self.ability, 'target': self.label, 'duration': self.duration,
                 'remaining': self.remaining(now), 'elapsed': max(0.0, now - self.started),
                 'estimated': self.estimated, 'reasons': list(self.reasons), 'warning': self.warning(now)}
 
@@ -59,7 +64,7 @@ class Timer:
 class TimerBoard:
     def __init__(self, config, catalog):
         self.config, self.catalog = config, catalog
-        self._timers: dict[tuple[str, str], Timer] = {}
+        self._timers: list[Timer] = []
 
     @staticmethod
     def _key(ability, target):
@@ -76,17 +81,31 @@ class TimerBoard:
             return None  # the game already shows the debuffs on the user
         timer = Timer(group, ability, target, at, entry.duration(split_rank(ability)[1]),
                       entry.breaks_on_damage or group == 'mez', list(reasons))
-        before = self._timers.get(self._key(ability, target))
-        if before and before.remaining(at) != 0 and _COMMON_NAME.match(target):
-            timer.doubt(SAME_NAME)
-        self._timers[self._key(ability, target)] = timer
+        same = [t for t in self._timers if self._key(t.ability, t.target) == self._key(ability, target)]
+        if _COMMON_NAME.match(target):
+            for t in same:
+                if t.remaining(at) != 0:
+                    timer.doubt(SAME_NAME)
+                    t.doubt(SAME_NAME)
+        # Nobody repeats an effect that has most of its time left: it is on
+        # another target with the same name. Otherwise the oldest one is renewed.
+        early = [t for t in same if t.duration and t.remaining(at) > t.duration / 2]
+        if not _COMMON_NAME.match(target):
+            self._timers = [t for t in self._timers if t not in same]
+        elif len(early) < len(same):
+            renewed = min((t for t in same if t not in early), key=lambda t: t.started)
+            timer.number = renewed.number
+            self.cancel(renewed)
+        else:
+            timer.number = next(n for n in range(1, len(same) + 2) if n not in {t.number for t in same})
+        self._timers.append(timer)
         return timer
 
     def start_by_hand(self, ability: str, target: str, at: float) -> Timer | None:
         return self.start(ability, target, at, [STARTED_BY_HAND])
 
-    def cancel(self, ability: str, target: str):
-        self._timers.pop(self._key(ability, target), None)
+    def cancel(self, timer: Timer):
+        self._timers = [t for t in self._timers if t is not timer]
 
     def on_moment(self, m):
         if m.kind == 'effect_start':
@@ -97,13 +116,13 @@ class TimerBoard:
                      if (t.group == 'mez' if m.kind == 'awaken' else self._base(t.ability) in names)]
             if ended:
                 first = min(ended, key=lambda t: t.started + (t.duration or 0))
-                self.cancel(first.ability, first.target)
+                self.cancel(first)
         elif m.kind == 'death':
             for t in self._on(m.target, m.timestamp):
                 if _COMMON_NAME.match(t.target):
                     t.doubt(MAY_HAVE_DIED)
                 else:
-                    self.cancel(t.ability, t.target)
+                    self.cancel(t)
 
     def on_damage(self, target: str, at: float):
         for t in self._on(target, at):
@@ -112,7 +131,7 @@ class TimerBoard:
 
     def on_reading_gap(self):
         """A pause or a loss of continuity: an end may have passed unseen."""
-        for t in self._timers.values():
+        for t in self._timers:
             t.doubt(READING_GAP)
 
     def _base(self, ability: str) -> str:
@@ -121,15 +140,15 @@ class TimerBoard:
 
     def _on(self, target: str, at: float) -> list[Timer]:
         """The windows are read separately: ignore what happened before the start."""
-        return [t for t in self._timers.values() if t.target.casefold() == target.casefold() and at > t.started]
+        return [t for t in self._timers if t.target.casefold() == target.casefold() and at > t.started]
 
     def active(self, now: float) -> list[Timer]:
         """Mezzes, then debuffs, then buffs; the first to end comes first."""
-        for t in list(self._timers.values()):
+        for t in list(self._timers):
             lasts = FORGET_UNKNOWN_S if t.duration is None else t.duration + KEEP_EXPIRED_S
             if now > t.started + lasts:
-                self.cancel(t.ability, t.target)
-        return sorted(self._timers.values(), key=lambda t: (
+                self.cancel(t)
+        return sorted(self._timers, key=lambda t: (
             ORDER[t.group], t.duration is None, t.started + (t.duration or 0)))
 
     def clear(self):
