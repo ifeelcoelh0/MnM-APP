@@ -55,9 +55,10 @@ jobs:
       - run: python build/try_on_windows.py built/installer built/next shots
       - name: Update from the published 0.9.0-beta5
         shell: bash
+        env: {GH_TOKEN: '${{ github.token }}'}  # also works while the repository is private
         run: |
           mkdir beta5
-          curl -fsSL -o beta5/setup.exe https://github.com/ifeelcoelh0/MnM-APP/releases/download/v0.9.0-beta5/MnM_Companion_Instalador.exe
+          gh release download v0.9.0-beta5 --repo "$GITHUB_REPOSITORY" --pattern MnM_Companion_Instalador.exe --output beta5/setup.exe
           python build/try_on_windows.py beta5 built/installer shots beta5
       - uses: actions/upload-artifact@v4
         if: always()
