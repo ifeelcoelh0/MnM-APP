@@ -1,3 +1,14 @@
+# Validation of v0.9.0-beta10
+
+**Not tried in the game.** Checked on Linux:
+
+- Real images of the chat, from the author of Battleglass: 34 of 34 lines exact at three sizes (Tesseract: 19 of 34), and all 24 unaltered lines of four more. Lines with names pasted in another font were refused, none was misread.
+- 720 drawn lines at six sizes: 719 exact, one sent to Tesseract, no wrong number. Ten lines take 40 to 115 ms; with Tesseract, 220 to 275 ms.
+- Three real sessions drawn again, 8 parts of 4 minutes: 1,200 of 1,200 results. The letters drawn are the ones the reader knows, so this proves the tracking and not the reading.
+- Text smaller than 0.72 of the usual size is left to Tesseract.
+
+---
+
 # Validation of v0.9.0-beta9
 
 What changed is which lines are taken for new, so that is what was measured. **It was not tried in the game.**

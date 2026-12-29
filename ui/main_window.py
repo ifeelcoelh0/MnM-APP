@@ -790,7 +790,7 @@ class SettingsPage(Page):
         self.controls['record_images'] = Switch(line, prefs['record_images'], lambda on: app.set_pref('record_images', on))
         self.controls['record_images'].pack(side='right')
         button(line, 'Open folder', app.open_recordings).pack(side='right', padx=t.px(8))
-        line = tech.row('Tesseract', 'The program that reads the text on screen.')
+        line = tech.row('Tesseract', 'Reads what the letters of the game cannot explain.')
         button(line, 'Browse...', app.pick_tesseract).pack(side='right')
         ttk.Entry(line, textvariable=app.tesseract, width=44, font=t.font(13)).pack(side='right', padx=t.px(8))
         line = tech.row('Technical details')
@@ -884,13 +884,18 @@ class ReadingTest(Dialog):
         try:
             from mss import mss
             from PIL import Image
+            from letters import Letters
             from ocr_source import AUTO_PROFILE, OCRReader
             with mss() as capture:
                 shots = {w: capture.grab(r) for w, r in regions.items()}
             found = []
             for window, shot in shots.items():
                 image = Image.frombytes('RGB', shot.size, shot.bgra, 'raw', 'BGRX')
-                result = OCRReader(exe, AUTO_PROFILE, detect_unchanged=False).scan(image)
+                reader = OCRReader(exe, AUTO_PROFILE, detect_unchanged=False, reuse_rows=True, letters=Letters())
+                try:
+                    result = reader.scan(image)
+                finally:
+                    reader.close()
                 found.append((window, image, result.lines or [], result.tesseract_ms))
             self.done.append(found)
         except Exception as exc:

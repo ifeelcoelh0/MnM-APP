@@ -441,6 +441,9 @@ class Reconciler:
         if 2 * len(current) < len(old) or 2 * sum(map(self.countable, current)) < len(current):
             return None
         size = overlap(old, current, least=1)
+        rest = overlap(old, current[1:], least=1)
+        if not size and rest < len(old) and normalize(old[-rest - 1]).endswith(' ' + normalize(current[0])):
+            size = rest + 1  # of the first message, only its last row is still on screen
         if not size:
             if min(len(old), len(current)) < 4:
                 return None  # too few lines to tell

@@ -21,6 +21,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: '3.12'}
       - run: pip install -r requirements.txt certifi
+      - run: cargo build --release --locked --manifest-path letters/Cargo.toml
       - run: python -m unittest discover -s tests
 
   installer:
@@ -34,7 +35,7 @@ jobs:
           - {name: older, version: 0.0.1}  # and to try the published one
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update -q && sudo apt-get install -y -q nsis gcc-mingw-w64-x86-64
+      - run: sudo apt-get update -q && sudo apt-get install -y -q nsis gcc-mingw-w64-x86-64 && rustup target add x86_64-pc-windows-gnu
       - uses: mamba-org/setup-micromamba@v2
         with: {init-shell: none}
       - run: python3 build/build_windows.py --micromamba "$MAMBA_EXE" --version "${{ matrix.version }}"

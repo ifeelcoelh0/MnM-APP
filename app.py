@@ -24,6 +24,7 @@ from catalog import CLASSES, Catalog, read_import
 from alerts import Alerts
 from engine import OLD_PLACEHOLDER, PLACEHOLDER, Event, NewerDatabase, PartyConfig, PartyStats, interpret_line
 from safe_store import InstanceLock, read_json, set_aside, write_json
+from letters import Letters
 from reconciler import Reconciler, join_wrapped
 from recorder import Recorder
 from ocr_source import OCRReader, OCR_TIMEOUT_S, AUTO_PROFILE, PROFILES, FrameChangeDetector
@@ -224,6 +225,7 @@ class App:
         self._last_clock_save = 0.0
         self.frames = 0
         self.avg_ocr_ms = 0.0
+        self.read_by = {}  # window: rows read with the letters of the game, rows by Tesseract, size of the text
         self.ocr_samples: list[float] = []
         self.ocr_calls = 0
         self.skipped_unchanged = 0
@@ -1065,13 +1067,20 @@ class App:
             self.overlay.show_timers(self.view)
             self.overlay.refresh_style()
 
+    def reader_text(self) -> str:
+        """How much each window was read with the letters of the game, since the reading started."""
+        parts = [f'{TITLES[window]} {letters} of {letters + tesseract} (size {size:.2f})' if size else
+                 f'{TITLES[window]} none of {tesseract}' for window, (letters, tesseract, size) in sorted(self.read_by.items())]
+        return f'Rows read with the letters of the game: {", ".join(parts) or "not started"}'
+
     def diagnostic_text(self) -> str:
         samples = sorted(self.ocr_samples)
         p95 = samples[min(len(samples) - 1, int(len(samples) * 0.95))] if samples else 0
         return (f'Events: {self.stats.event_count} | Captures: {self.frames} | Readings: {self.ocr_calls} | '
                 f'Unchanged: {self.skipped_unchanged}\n'
-                f'Tesseract mean/p95: {self.avg_ocr_ms:.0f}/{p95:.0f} ms | '
+                f'Reading mean/p95: {self.avg_ocr_ms:.0f}/{p95:.0f} ms | '
                 f'Capture: {self.avg_capture_ms:.1f} ms | Preparation: {self.avg_preparation_ms:.1f} ms\n'
+                f'{self.reader_text()}\n'
                 f'Lost continuity: {self.reconciler.uncertain_frames}, party {self.party_reconciler.uncertain_frames} | '
                 f'Queue: {self.pending_frames} | Captures dropped: {self.dropped_frames} | '
                 f'Wait in queue: {self.queue_wait_ms:.0f} ms\n'
@@ -1142,7 +1151,9 @@ class App:
              filetypes=[('JSON', '*.json')])
         if not path: return
         self.save_record()
-        payload = {'version': APP_VERSION, 'ocr_strategy': 'full-only, automatic scale',
+        payload = {'version': APP_VERSION, 'ocr_strategy': 'letters of the game, then Tesseract',
+                   'read_by': {TITLES[window]: dict(zip(('letters', 'tesseract', 'size'), counts))
+                               for window, counts in self.read_by.items()},
                    'totals': self.get_report(),
                    'metrics': {'screenshots': self.frames, 'ocr_calls': self.ocr_calls,
                    'roi_scans': self.roi_scans, 'full_scans': self.full_scans,
@@ -1444,7 +1455,7 @@ class App:
         reader = None
         try:
             reader = OCRReader(exe, profile, detect_unchanged=False, incremental=incremental, reuse_rows=True,
-                               legible=self.is_legible)
+                               legible=self.is_legible, letters=Letters())
             failures = 0
             # After a stop, finish the last screenshots already taken: they hold
             # the final attacks before the pause.
@@ -1481,6 +1492,7 @@ class App:
                 if result.lines is None:
                     self.msg_queue.put(('unchanged', window, generation))
                     continue
+                self.read_by[window] = reader.memory.read_by
                 result.check_ms = check_ms
                 result.changed_pixels = ratio
                 self.msg_queue.put(('scan', result, timestamp, wait_ms, window, generation))

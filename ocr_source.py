@@ -11,6 +11,7 @@ import os
 from time import perf_counter
 from PIL import Image, ImageChops, ImageOps, ImageStat
 
+from letters import Letters
 from ocr_engine import Engine
 
 # Two windows are read at the same time. With its default of several threads
@@ -31,7 +32,7 @@ class OCRResult:
     capture_ms: float = 0.0
     check_ms: float = 0.0
     preparation_ms: float = 0.0
-    tesseract_ms: float = 0.0
+    tesseract_ms: float = 0.0  # reading: Tesseract and the letters of the game
     changed_pixels: float = 0.0
     is_delta: bool = False
     scroll_px: int = 0
@@ -164,8 +165,9 @@ class RowMemory:
     """Text of the rows that are still on screen.
 
     The log only scrolls, as one block: finding how far it moved tells which
-    rows were already read, so Tesseract gets only the others. Each row is read
-    again, at another scale, until two readings agree; a row with a number that
+    rows were already read, so only the others are read: with the letters of the
+    game and, those it cannot read, with Tesseract. Each row is read again, by
+    Tesseract at another scale, until two readings agree; a row with a number that
     `legible` does not accept gets MAX_READINGS, because its amount matters.
     When rows cannot be told apart, the whole image is read every time.
     """
@@ -174,14 +176,21 @@ class RowMemory:
     REREAD_S = 0.4  # another reading waits for a new row, or for this time
     REVIEW_S = 30  # now and then every row is read again, with the next new one
 
-    def __init__(self, legible=None):
+    def __init__(self, legible=None, letters: Letters | None = None):
         self.legible = legible or (lambda text: True)
+        self.letters = letters  # reads what it can; Tesseract gets the rest
+        self.by_letters = self.by_tesseract = 0  # rows, since the reading started
+        self.letters_ms = 0.0  # in the last screenshot
         self.rows: list[ScreenRow] = []
         self.ink: Ink | None = None
         self.new_rows = 0  # in the last screenshot
         self.whole = False  # the last screenshot had to be read whole
         self.pending = False  # some row still wants another reading
         self._reviewed = self._read_at = 0.0
+
+    @property
+    def read_by(self) -> tuple[int, int, float]:
+        return self.by_letters, self.by_tesseract, self.letters.size if self.letters else 0.0
 
     def _confirmed(self, readings: list[str]) -> bool:
         last = readings[-1]
@@ -228,6 +237,7 @@ class RowMemory:
 
     def read(self, image: Image.Image, recognise) -> list[str] | None:
         """Every line on screen, or None when nothing new was read."""
+        self.letters_ms = 0.0
         image = image.convert('RGB')
         ink = Ink(image, self.ink.level if self.ink else None)
         if not ink.bands:
@@ -246,11 +256,16 @@ class RowMemory:
                 for (top, bottom), row in zip(ink.bands, known)]
         if wanted:
             self._read_at = now
-            strip, places = self._strip(image, [ink.bands[i] for i in wanted])
-            texts = [''] * len(wanted)
-            for middle, text in recognise(strip):
-                n = min(range(len(places)), key=lambda k: abs(places[k] - middle))
-                texts[n] = f'{texts[n]} {text}'.strip()
+            bands = [ink.bands[i] for i in wanted]
+            texts = self._by_letters(image, bands)
+            rest = [n for n, text in enumerate(texts) if text is None]
+            if rest:
+                strip, places = self._strip(image, [bands[n] for n in rest])
+                for n in rest:
+                    texts[n] = ''
+                for middle, text in recognise(strip):
+                    n = rest[min(range(len(places)), key=lambda k: abs(places[k] - middle))]
+                    texts[n] = f'{texts[n]} {text}'.strip()
             for i, text in zip(wanted, texts):
                 row = rows[i]
                 row.readings = (row.readings + [text])[-self.MAX_READINGS:]
@@ -261,6 +276,24 @@ class RowMemory:
         self.rows, self.ink = rows, ink
         self.pending = not all(row.confirmed for row in rows)
         return [row.readings[-1] for row in rows if row.readings[-1]] if wanted else None
+
+    def _by_letters(self, image, bands) -> list[str | None]:
+        if not self.letters or not self.letters.usable:
+            texts = [None] * len(bands)
+        else:
+            start = perf_counter()
+            red, green, blue = image.split()
+            light = ImageChops.lighter(ImageChops.lighter(red, green), blue)
+            # The border of the window or a scroll bar, however faint, is not part of a line.
+            lit = light.point([255 if v > 16 else 0 for v in range(256)])
+            for x, value in enumerate(lit.resize((light.width, 1), Image.Resampling.BOX).tobytes()):
+                if value > 0.7 * 255:
+                    light.paste(0, (x, 0, x + 1, light.height))
+            texts = self.letters.read(light, [(top, bottom, top == 0 or bottom == image.height) for top, bottom in bands])
+            self.letters_ms = (perf_counter() - start) * 1000
+        self.by_tesseract += texts.count(None)
+        self.by_letters += len(texts) - texts.count(None)
+        return texts
 
     def _strip(self, image, bands) -> tuple[Image.Image, list[float]]:
         """The wanted rows one below the other, and the middle of each one."""
@@ -302,8 +335,9 @@ class FrameChangeDetector:
 class OCRReader:
     def __init__(self, executable: str = '', profile: str = PROFILES[0],
                  detect_unchanged: bool = True, threshold: float = 0.003,
-                 incremental: bool = False, reuse_rows: bool = False, legible=None):
-        self.memory = RowMemory(legible) if reuse_rows else None
+                 incremental: bool = False, reuse_rows: bool = False, legible=None, letters: Letters | None = None):
+        self.letters = letters
+        self.memory = RowMemory(legible, letters) if reuse_rows else None
         self._scans = 0
         self.executable = executable.strip().strip('"')
         self.engine = Engine(self.executable, OCR_TIMEOUT_S)
@@ -317,6 +351,8 @@ class OCRReader:
 
     def close(self):
         self.engine.close()
+        if self.letters:
+            self.letters.close()
 
     def reset(self):
         self.detector = FrameChangeDetector(self.threshold)
@@ -375,6 +411,7 @@ class OCRReader:
         if self.memory:
             lines = self.memory.read(input_image, recognise)
             self._scans += lines is not None
+            tesseract_ms += self.memory.letters_ms
         else:
             lines = [text for _, text in recognise(input_image)]
         return OCRResult(lines, capture_ms=capture_ms,

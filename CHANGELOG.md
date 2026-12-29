@@ -1,5 +1,14 @@
 # History of M&M Companion (formerly M&M Party Meter)
 
+## v0.9.0-beta10: Read with the letters of the game
+
+- Lines are read by comparing them with the letters of the game itself, pixel by pixel. A line that this cannot explain in full goes to Tesseract, as before. It needs a black chat background and text that is not very small.
+- Two to six times quicker to read, and names, commas and ranks come out exact.
+- The size of the text is found by itself. **Settings → Diagnostic → Technical details** shows it, and how many lines were read each way.
+- In a very small window, a line below the end of a split message could count twice in a burst. Fixed.
+
+The reader is adapted from Battleglass, with its author's permission.
+
 ## v0.9.0-beta9: Every hit counts once
 
 **Reading**

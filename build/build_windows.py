@@ -1,6 +1,6 @@
-"""Builds the Windows installer on Linux. Nothing is compiled except the launcher.
+"""Builds the Windows installer on Linux. Only the launcher and the reader of the game's letters are compiled.
 
-Needs micromamba, makensis, x86_64-w64-mingw32-gcc and pip:
+Needs micromamba, makensis, x86_64-w64-mingw32-gcc, pip and Rust for x86_64-pc-windows-gnu:
     python3 build/build_windows.py --micromamba PATH [--out dist] [--version 0.9.0-beta5]
 
 Result: dist/MnM_Companion_Setup.exe and dist/latest.json, the two files
@@ -22,11 +22,12 @@ sys.path.insert(0, str(ROOT))
 INSTALLER = 'MnM_Companion_Setup.exe'
 REPOSITORY = 'https://github.com/ifeelcoelh0/MnM-APP'
 MINGW = 'x86_64-w64-mingw32-'
+RUST = 'x86_64-pc-windows-gnu'
 NOT_SHIPPED = ('benchmark_*', 'replay_diagnostic.py', 'sample_group.txt', '*.bat', 'requirements*.txt', 'build', 'tests',
-               'dist', 'data', '.*', '__pycache__', 'docs', 'VALIDATION*', 'CHANGELOG*')
+               'dist', 'data', 'letters', '.*', '__pycache__', 'docs', 'VALIDATION*', 'CHANGELOG*')
 # Parts of Python that the app never uses.
 STDLIB_LEFT_OUT = ('test', 'idlelib', 'ensurepip', 'lib2to3', 'turtledemo', 'site-packages', '__pycache__', 'pydoc_data', 'venv')
-SYSTEM_DLL = re.compile(r'api-ms-|ext-ms-|ucrtbase|(kernel|user|gdi|advapi|shell|ole|oleaut|ws2_|comctl|comdlg|crypt|msvcr?t?|'
+SYSTEM_DLL = re.compile(r'api-ms-|ext-ms-|ucrtbase|(kernel|ntdll|user|gdi|advapi|shell|ole|oleaut|ws2_|comctl|comdlg|crypt|msvcr?t?|'
                         r'secur|wldap|imm|winmm|bcrypt|version|psapi|rpcrt4|uxtheme|shlwapi|setupapi|netapi|iphlpapi|dnsapi|'
                         r'userenv|normaliz|winspool|propsys|powrprof|cabinet|msi|gdiplus|bcryptprimitives|mswsock|xmllite)\w*\.(dll|drv)$', re.I)
 
@@ -85,7 +86,8 @@ def licences(env: Path, target: Path):
             place.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(text, place)
     lines += ['', 'Pillow, mss, pytesseract, packaging e certifi: licences in python\\site-packages\\*.dist-info.',
-              'Fonts: app\\fonts, SIL Open Font Licence 1.1.', 'Ability data: app\\abilities\\DATA_LICENCE.md.', '']
+              'Fonts: app\\fonts, SIL Open Font Licence 1.1.',
+              "letters\\letters.exe: adapted from the reader of Battleglass, with its author's permission.", 'Ability data: app\\abilities\\DATA_LICENCE.md.', '']
     (target / 'LICENCES.txt').write_text('\r\n'.join(lines), 'utf-8-sig')
 
 
@@ -111,6 +113,10 @@ def stage(env: Path, target: Path):
     (reader / 'tessdata' / 'configs').mkdir(parents=True)
     shutil.copy2(data / 'eng.traineddata', reader / 'tessdata')
     shutil.copy2(data / 'configs' / 'tsv', reader / 'tessdata' / 'configs')
+
+    run('cargo', 'build', '--release', '--locked', '--target', RUST, '--manifest-path', ROOT / 'letters/Cargo.toml',
+        '--target-dir', HERE / 'work/letters')
+    copy_with_dlls([HERE / 'work/letters' / RUST / 'release/letters.exe'], target / 'letters', [])
 
     app = target / 'app'
     shutil.copytree(ROOT, app, ignore=shutil.ignore_patterns(*NOT_SHIPPED))

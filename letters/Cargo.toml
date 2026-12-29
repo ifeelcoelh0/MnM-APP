@@ -1,0 +1,15 @@
+[package]
+name = "letters"
+version = "0.1.0"
+edition = "2024"
+description = "Reads the chat of Monsters & Memories with the shapes of the game's own letters"
+publish = false
+
+# Nothing is needed besides the standard library.
+[dependencies]
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

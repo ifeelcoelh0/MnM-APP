@@ -186,6 +186,24 @@ Path(sys.argv[1]).write_text("\\n".join(found))
     assert text.splitlines() == ['Grolm slashes a bat for 157 points of damage. [0]', 'Grolm slashes a bat for 157 points of damage. [9]'], text
     print('ok   the included Tesseract, loaded and as a program', flush=True)
 
+    # So does the reader of the game's letters.
+    check = SHOTS / 'letters.py'
+    check.write_text('''import sys
+from pathlib import Path
+from PIL import Image
+from letters import Letters
+from ocr_source import RowMemory
+memory = RowMemory(letters=Letters())
+lines = memory.read(Image.open(sys.argv[2]), lambda image: [])
+memory.letters.close()
+Path(sys.argv[1]).write_text("\\n".join(lines))
+''')
+    image = Path(__file__).resolve().parents[1] / 'tests/fixtures/game_letters.png'
+    subprocess.run([EXE, check, SHOTS / 'letters.txt', image], timeout=60, cwd=APP)
+    text = (SHOTS / 'letters.txt').read_text() if (SHOTS / 'letters.txt').exists() else 'nothing'
+    assert text.splitlines()[0] == "Grolm's Holy Strike hits a tundra wolf for 157 points of Holy Damage.", text
+    print('ok   the letters of the game', flush=True)
+
     RUNNING.append(subprocess.Popen([EXE]))
     handle = wait('asks about the history', titled('M&M Companion'))
     time.sleep(4)

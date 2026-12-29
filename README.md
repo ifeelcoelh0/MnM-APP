@@ -60,6 +60,10 @@ They start when the game shows the message of the effect, or by hand in **Combat
 
 The two pixel fonts are changed copies of Jersey 10 and Jacquard 12, under the SIL Open Font Licence. Details in `fonts/README.md`.
 
+## Letters of the game
+
+The reader in `letters/` is adapted from Battleglass, with its author's permission.
+
 ## Ability list
 
 18 classes, with community data. It may have mistakes or be out of date, and many abilities have no duration. **Settings → Abilities → Import** takes CSV or JSON; there is an example in `abilities/import_example.csv`. The licence (CC BY-NC-SA 4.0, no commercial use) is in `abilities/DATA_LICENCE.md` and must travel with the data.
@@ -71,5 +75,6 @@ Export the diagnostic in **Settings → Diagnostic**: it includes the lines the 
 ## Development
 
 - Python 3.12: `pip install -r requirements.txt` and `python app.py`. The data then stays in `data/`, beside the code.
+- Reader of the game's letters, optional: `cargo build --release` in `letters/`. Without it, Tesseract reads everything.
 - Tests: `python -m unittest discover -s tests`.
 - Installer: `python3 build/build_windows.py`, on Linux. On GitHub, the **Windows** action builds it and tries it; to publish a version, change `APP_VERSION` and press **Run workflow** in **Actions → Windows**.
