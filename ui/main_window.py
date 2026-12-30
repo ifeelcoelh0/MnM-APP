@@ -1,4 +1,4 @@
-"""Main window: Combat, Group, Sessions and Settings.
+"""Main window: Combat, Group, Sessions, Settings and the first steps.
 
 Pages only call public actions of App. Reading, storage and session changes
 stay in App and the engine.
@@ -13,6 +13,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from catalog import CLASSES
+from engine import PLACEHOLDER
 from preferences import CHOICES, parse_shortcut
 from session_history import enumerate_archives, inspect_archive
 from timers import GROUP
@@ -28,7 +29,7 @@ BIG_ARCHIVE = 2_000_000  # bytes; larger ones are read without freezing the wind
 
 
 class MainWindow(tk.Frame):
-    NAV = [('combat', 'Combat'), ('group', 'Group'), ('sessions', 'Sessions'), ('settings', 'Settings')]
+    NAV = [('setup', 'Get started'), ('combat', 'Combat'), ('group', 'Group'), ('sessions', 'Sessions'), ('settings', 'Settings')]
 
     def __init__(self, app):
         forget_measures()
@@ -52,10 +53,11 @@ class MainWindow(tk.Frame):
             b = tk.Button(nav, text=name, command=lambda p=page: self.show_page(p), relief='flat', bd=0, anchor='w',
                           padx=t.px(12), pady=t.px(9), activebackground=t.LINE, activeforeground=t.ACCENT_TEXT,
                           highlightthickness=1, highlightbackground=t.NAV, highlightcolor=t.ACCENT, cursor='hand2')
-            b.pack(fill='x', pady=1)
+            if page != 'setup':  # only until there is something to read
+                b.pack(fill='x', pady=1)
             self.nav_buttons[page] = b
         label(nav, f'v{APP_VERSION}', 12, color=t.MUTED).pack(side='bottom', anchor='w', padx=t.px(12))
-        app.live_button = button(nav, 'Start reading', app.toggle_run, primary=True)
+        app.live_button = button(nav, 'Start tracking', app.toggle_run, primary=True)
         app.live_button.pack(side='bottom', fill='x', padx=t.px(12), pady=(t.px(12), t.px(16)))
         self.update_button = button(nav, '', app.updater.press)  # shown only when there is a new version
         self.health = tk.Frame(nav, bg=t.NAV)
@@ -67,16 +69,18 @@ class MainWindow(tk.Frame):
         area.grid_columnconfigure(0, weight=1)
         self.suggestion = SuggestionBar(area, app)
         self.pages = {}
-        for key, kind in (('combat', CombatPage), ('group', GroupPage), ('sessions', SessionsPage),
+        for key, kind in (('setup', SetupPage), ('combat', CombatPage), ('group', GroupPage), ('sessions', SessionsPage),
                           ('settings', SettingsPage)):
             page = self.pages[key] = kind(area, app)
             page.grid(row=1, column=0, sticky='nsew')
         self.selected_page = ''
-        self.show_page('combat')
+        self.refresh_regions()
+        self.show_page('combat' if app.region else 'setup')
 
     def show_page(self, name):
         if name not in self.pages:
             raise ValueError(name)
+        self.keep_typed()
         self.selected_page = name
         for key, b in self.nav_buttons.items():
             on = key == name
@@ -90,6 +94,20 @@ class MainWindow(tk.Frame):
         """Only the page on screen is refreshed."""
         self.pages[self.selected_page].update_view(view)
         self.update_health()
+
+    def keep_typed(self):
+        """The name written in the first steps counts without a button to save it."""
+        if self.selected_page == 'setup':
+            self.pages['setup'].save_name()
+
+    def refresh_regions(self):
+        step = self.nav_buttons['setup']
+        if self.app.region:
+            step.pack_forget()
+        elif not step.winfo_manager():
+            step.pack(fill='x', pady=1, before=self.nav_buttons['combat'])
+        for page in ('setup', 'settings'):
+            self.pages[page].refresh()
 
     def show_suggestions(self, found):
         self.suggestion.show(found)
@@ -115,7 +133,7 @@ class MainWindow(tk.Frame):
                 self.health_rows[window].pack(side='right')
         for window, (text, fine) in states.items():
             set_text(self.health_rows[window], text, fg=t.ACCENT if fine else t.WARN if self.app.capturing else t.MUTED)
-        set_text(self.app.live_button, 'Pause reading' if self.app.capturing else 'Start reading')
+        set_text(self.app.live_button, 'Pause' if self.app.capturing else 'Start tracking')
 
 
 class SuggestionBar(tk.Frame):
@@ -174,11 +192,11 @@ def suggestion_text(s) -> tuple[str, str, str]:
     if s.kind == 'pet':
         return f'{s.name} looks like a pet. Whose is it?', 'Add pet', 'Not a pet'
     if s.kind == 'same':
-        return f'"{s.name}" was read. Is it {s.other}, badly read?', f'Yes, {s.other}', 'Somebody else'
-    return f'The game writes {s.name}, and Group has {s.other}. Correct it?', 'Correct', 'No'
+        return f'Are {s.name} and {s.other} the same player?', 'Yes', 'No'
+    return f'The game writes {s.name}, and your group has {s.other}. Change it?', 'Change', 'No'
 
 
-SHORT_TITLES = {COMBINED: 'Combat', PERSONAL: 'Personal', PARTY: 'Party DPS'}
+SHORT_TITLES = {COMBINED: 'Combat', PERSONAL: 'Personal', PARTY: 'Party'}
 
 
 class Page(ScrollArea):
@@ -278,7 +296,7 @@ class CombatPage(Page):
     def _timers(self, parent, name, title, empty, by_hand=False):
         section = Section(parent, title)
         if by_hand:
-            button(section.head, 'Start by hand', lambda: TimerDialog(self.app)).pack(side='right')
+            button(section.head, 'Add timer', lambda: TimerDialog(self.app)).pack(side='right')
         note = label(section, empty, color=t.MUTED)
         note.pack(anchor='w')
         rows = TimerRows(section, width=t.px(200))
@@ -301,7 +319,7 @@ class CombatPage(Page):
         return section
 
     def _resists(self, parent):
-        section = self._table(parent, 'resists', 'Resists', [('Ability', 150), ('Cast', 62), ('Count', 68), ('%', 44)],
+        section = self._table(parent, 'resists', 'Resists', [('Ability', 150), ('Casts', 62), ('Resisted', 68), ('%', 44)],
                               'No resists yet.')
         self.last_resist = label(section, '', color=t.WARN)
         self.last_resist.pack(fill='x', pady=(t.px(8), 0))
@@ -364,22 +382,22 @@ class CombatPage(Page):
                 [(n, number(c), number(a)) for n, c, a in mine.ordered(mine.heal_ability)[:8]])
         if 'resists' in self.blocks:
             self.blocks['resists'].show_rows(
-                [(r['ability'], '?' if r['attempts'] is None else r['attempts'], r['resisted'] + r['immune'],
-                  '?' if r['percent'] is None else f'{r["percent"]:.0f}%') for r in self.app.resists()[:8]])
+                [(r['ability'], '–' if r['attempts'] is None else r['attempts'], r['resisted'] + r['immune'],
+                  '–' if r['percent'] is None else f'{r["percent"]:.0f}%') for r in self.app.resists()[:8]])
             last = mine.last_resist
-            set_text(self.last_resist, f'Last: {last.ability} on {last.target}, at '
+            set_text(self.last_resist, f'Last: {last.ability} on {last.target}, '
                      f'{datetime.fromtimestamp(last.timestamp):%H:%M:%S}' if last else '')
 
 
 WEIGHTS = {'resists': 3, 'taken': 3}  # room for whole names; the others get 2
 BLOCKS = {
-    'mez': lambda p, at: p._timers(at, 'mez', 'Mezzes', 'No active mez.', by_hand=True),
-    'debuffs': lambda p, at: p._timers(at, 'debuffs', 'Debuffs on enemies', 'No active debuff.'),
-    'buffs': lambda p, at: p._timers(at, 'buffs', 'Buffs', 'No active buff.'),
+    'mez': lambda p, at: p._timers(at, 'mez', 'Mezzes', 'No mezzes running.', by_hand=True),
+    'debuffs': lambda p, at: p._timers(at, 'debuffs', 'Debuffs on enemies', 'No debuffs running.'),
+    'buffs': lambda p, at: p._timers(at, 'buffs', 'Buffs', 'No buffs running.'),
     'damage': lambda p, at: p._table(at, 'damage', 'Your damage', [('Attack', 170), ('Hits', 70), ('Misses', 70),
                                      ('Miss %', 70), ('Damage', 90)], 'No damage yet.'),
     'taken': lambda p, at: p._table(at, 'taken', 'Damage you take', [('Enemy', 140), ('Hits', 60), ('Damage', 80)],
-                                    'None yet.'),
+                                    'No damage yet.'),
     'heal': lambda p, at: p._heal(at),
     'resists': lambda p, at: p._resists(at),
 }
@@ -397,7 +415,7 @@ class Dialog(tk.Toplevel):
 
 class TimerDialog(Dialog):
     def __init__(self, app):
-        super().__init__(app, 'Start a timer by hand')
+        super().__init__(app, 'Add a timer')
         mine = app.catalog.of_class(app.my_class.get())
         names = [a.name for a in mine if a.category in GROUP and a.status != 'removed']
         ability, target = tk.StringVar(value=names[0] if names else ''), tk.StringVar()
@@ -410,9 +428,123 @@ class TimerDialog(Dialog):
         def go(_=None):
             app.start_timer_by_hand(ability.get(), target.get())
             self.destroy()
-        button(self, 'Start', go, primary=True).pack(anchor='e')
+        button(self, 'Start timer', go, primary=True).pack(anchor='e')
         self.bind('<Return>', go)
         field.focus_set()
+
+
+class WindowRows:
+    """Where each chat window is. The same rows in the first steps and in Settings."""
+    def __init__(self, section, app):
+        self.app, self.states = app, {}
+        button(section.row('Chat filters', 'What to turn on in the game, so that everything counts.'), 'Show filters',
+               lambda: FiltersDialog(app)).pack(side='right')
+        for window, name, hint in ((PERSONAL, 'Personal window', 'The chat with your own hits, heals, buffs and debuffs.'),
+                                   (PARTY, 'Party window (optional)', 'A second chat, with the damage of the other players.')):
+            line = section.row(name, hint)
+            button(line, 'Choose area', lambda w=window: app.select_region(w)).pack(side='right')
+            if window == PARTY:
+                self.remove = button(line, 'Remove', app.clear_party_region)
+            self.states[window] = label(line, '', color=t.SOFT)
+            self.states[window].pack(side='right', padx=t.px(16))
+        self.check = button(section.row('Check the text', 'Compares each chat with what the app reads from it.'), 'Check',
+                            lambda: ReadingTest(app))
+        self.check.pack(side='right')
+
+    def refresh(self):
+        app = self.app
+        for window, region in ((PERSONAL, app.region), (PARTY, app.party_region)):
+            moved = app.region_needs_review and not region and app.parked_region[window == PARTY]
+            set_text(self.states[window], 'Ready' if region else 'The screen changed: choose it again' if moved else
+                     'Not chosen', fg=t.ACCENT if region else t.WARN if moved or window == PERSONAL else t.MUTED)
+        self.check.configure(state='normal' if app.regions() else 'disabled')
+        if app.party_region:
+            self.remove.pack(side='right', padx=(0, t.px(8)))
+        else:
+            self.remove.pack_forget()
+
+
+class SetupPage(Page):
+    """The first steps, for somebody who has never seen the app."""
+    TITLE = 'Get started'
+
+    def build(self):
+        app = self.app
+        note = label(self.body, 'M&M Companion turns the combat chat on your screen into damage, healing and timers.', 14, color=t.SOFT)
+        note.pack(fill='x', pady=(0, t.px(16)))
+        wrap_to_width(note, note)
+        me = self.section('1. Your character')
+        self.name = tk.StringVar()
+        line = me.row('Name and class', 'Write the name as the game does.')
+        self.my_class = class_picker(line, app.my_class.get(), self.pick_class, width=18)
+        self.my_class.pack(side='right')
+        field = ttk.Entry(line, textvariable=self.name, width=20, font=t.font(14))
+        field.pack(side='right', padx=t.px(8))
+        field.bind('<Return>', lambda _: self.save_name())
+        self._saved_name = None
+        self.windows = WindowRows(self.section('2. Your chat windows'), app)
+        ready = self.section('3. Play')
+        self.go = button(ready.row('Start before you fight', 'A small bar with your numbers appears over the game. Play in a '
+                                   'window or borderless window, not in full screen.'), 'Start tracking', self.start, primary=True)
+        self.go.pack(side='right')
+        self.refresh()
+
+    def opened(self):
+        self.refresh()
+
+    def refresh(self):
+        name = self.app.config.player_name
+        if name != self._saved_name:  # otherwise keep what is being typed
+            self._saved_name = name
+            self.name.set('' if name == PLACEHOLDER else name)
+        self.my_class.set(self.app.my_class.get() or NO_CLASS)
+        self.windows.refresh()
+        ready = bool(self.app.region)
+        self.go.configure(state='normal' if ready else 'disabled', bg=t.ACCENT if ready else t.BUTTON)
+        self.go.outline(t.ACCENT if ready else t.BUTTON_LINE)
+
+    def save_name(self):
+        name = self.name.get().strip()
+        if name and name != self.app.config.player_name:
+            self.app.me.set(name)
+            self.app.apply_config()
+
+    def pick_class(self, class_name):
+        self.save_name()
+        self.app.set_class(self.app.config.player_name, class_name)
+
+    def start(self):
+        if not self.app.capturing:
+            self.app.toggle_run()
+        if self.app.capturing:
+            self.app.main_ui.show_page('combat')
+
+
+# As the chat options of the game name them.
+FILTERS = {
+    'Personal window': ('Combat Hit: Mine, Victim, Pet', 'Combat Miss: Mine, Victim, Pet', 'Ability Hit Benefit: Mine, Victim, Pet',
+                        'Ability Hit Detriment: Mine, Victim, Pet', 'Damage Shield Hit: Mine, Victim', 'Ability Miss: Mine',
+                        'Ability Resist: Mine', 'Ability Status', 'Ability: Mine, Pet', 'Buff Tick Benefit: Mine, Victim',
+                        'Buff Apply Benefit: Mine, Victim', 'Buff Fade Benefit: Mine, Victim', 'Buff Tick Detriment: Mine, Victim',
+                        'Buff Apply Detriment: Mine', 'Buff Fade Detriment: Mine', 'Death: Me, Mine, Other', 'Line of Sight'),
+    'Party window': ('Combat Hit: Other Player', 'Ability Hit Detriment: Other', 'Ability: Other Player',
+                     'Damage Shield Hit: Other, Other Player', 'Buff Tick Detriment: Other'),
+}
+
+
+class FiltersDialog(Dialog):
+    def __init__(self, app):
+        super().__init__(app, 'Chat filters')
+        label(self, 'In the game, make one chat window for yourself and another for the party. Give both a black background, '
+              'and turn on only these messages.', 14, color=t.SOFT, wraplength=t.px(620)).pack(anchor='w', pady=(0, t.px(14)))
+        columns = tk.Frame(self, bg=t.BG)
+        columns.pack(fill='x')
+        for i, (window, names) in enumerate(FILTERS.items()):
+            section = Section(columns, window)
+            section.grid(row=0, column=i, sticky='nsew', padx=(t.px(16) if i else 0, 0))
+            for name in names:
+                label(section, name, 14).pack(anchor='w', pady=t.px(1))
+        button(self, 'Close', self.destroy).pack(anchor='e', pady=(t.px(16), 0))
 
 
 class GroupPage(Page):
@@ -431,7 +563,7 @@ class GroupPage(Page):
         self.my_class.pack(side='left', padx=(t.px(16), 0))
         self.my_pet = tk.Frame(me, bg=t.PANEL)
         self.my_pet.pack(fill='x')
-        note = label(me, 'The class decides what comes first in Combat. It never changes the totals.', 13, color=t.MUTED)
+        note = label(me, 'Your class decides what the Combat page shows first.', 13, color=t.MUTED)
         note.pack(anchor='w', pady=(t.px(10), 0))
 
         party = self.section('Party')
@@ -446,7 +578,8 @@ class GroupPage(Page):
         self.known.pack(side='left')
         self.known.bind('<Return>', lambda _: app.add_party_player())
         button(add, 'Add to party', app.add_party_player).pack(side='left', padx=t.px(8))
-        button(add, 'Forget player', app.forget_player).pack(side='right')
+        self.forget = button(add, 'Forget player', app.forget_player)
+        app.player_choice.trace_add('write', lambda *_: self.show_forget())
 
         pets = self.section('Pets')
         self.pets = tk.Frame(pets, bg=t.PANEL)
@@ -462,10 +595,10 @@ class GroupPage(Page):
         self.owner_box.pack(side='left')
         button(add, 'Save pet', self.add_pet).pack(side='left', padx=t.px(8))
 
-        fix = self.section('Correct this session')
-        button(fix, 'Correct current session...', app.correct_history).pack(side='right', padx=(t.px(16), 0))
-        note = label(fix, 'Changing the party or the owner of a pet counts from that moment on. If a name or an owner was '
-                     'wrong from the start, correct the saved results here.', 13, color=t.MUTED)
+        fix = self.section('Fix this session')
+        button(fix, 'Fix results...', app.correct_history).pack(side='right', padx=(t.px(16), 0))
+        note = label(fix, 'Changes to your group count from now on. If a name or a pet owner was wrong from the start, '
+                     'this also changes the results so far.', 13, color=t.MUTED)
         note.pack(side='left', fill='x', expand=True)
         wrap_to_width(note, note)
         self._drawn, self.pet_fields = None, {}
@@ -474,6 +607,13 @@ class GroupPage(Page):
 
     def opened(self):
         self.refresh()
+
+    def show_forget(self):
+        """Only for a name that is on the list and out of the party."""
+        if self.app.player_choice.get() in self.known.cget('values'):
+            self.forget.pack(side='right')
+        else:
+            self.forget.pack_forget()
 
     def _pet_field(self, parent, owner):
         """The name of the pet, asked as soon as the class of its owner has one."""
@@ -522,7 +662,7 @@ class GroupPage(Page):
         if self.wants_pet(config.player_name):
             self._pet_field(self.my_pet, config.player_name).pack(anchor='w', pady=(t.px(10), 0))
         if not config.players:
-            label(self.members, 'Only you. Add the other players to compare them.', color=t.MUTED).grid(sticky='w')
+            label(self.members, 'Only you so far. Add the players of your party to compare damage.', color=t.MUTED).grid(sticky='w')
         for i, player in enumerate(config.players):
             label(self.members, player, 14, True).grid(row=i, column=0, sticky='w', padx=(0, t.px(20)), pady=t.px(3))
             class_picker(self.members, config.class_of(player), lambda c, p=player: self.pick_class(p, c),
@@ -577,7 +717,7 @@ class SessionsPage(Page):
     def build(self):
         app = self.app
         button(self.head, 'Open folder', app.open_sessions).pack(side='right')
-        button(self.head, 'Export as CSV', lambda: app.export_csv(self.chosen())).pack(side='right', padx=t.px(8))
+        button(self.head, 'Export (CSV)', lambda: app.export_csv(self.chosen())).pack(side='right', padx=t.px(8))
         columns = tk.Frame(self.body, bg=t.BG)
         columns.pack(fill='both', expand=True)
         columns.columnconfigure(1, weight=1)
@@ -609,8 +749,8 @@ class SessionsPage(Page):
                         anchor='w', padx=0, bd=0)
         note.pack(fill='x', pady=(0, t.px(10)))
         wrap_to_width(note, self.result, t.px(2 * Section.PAD))
-        self.totals = Table(self.result, [('Player', 170), ('Damage', 80), ('Of total', 70), ('Mean DPS', 80),
-                                          ('Healing', 80), ('Taken', 80)], 'No results.')
+        self.totals = Table(self.result, [('Player', 170), ('Damage', 80), ('Share', 70), ('DPS', 80),
+                                          ('Healing', 80), ('Taken', 80)], 'No results yet.')
         self.totals.pack(fill='x')
         self.items, self._cache, self._current_at = [], {}, None
 
@@ -670,12 +810,11 @@ class SessionsPage(Page):
             self.summary.set(f'The session could not be opened: {record.error}')
             self.totals.show_rows([])
             return
-        text = (f'{record.label}  ·  {fmt_clock(record.duration)} of reading  ·  '
-                f'{fmt_number(record.events)} events')
+        text = (f'{record.label}  ·  {fmt_clock(record.duration)}')
         if record.unattributed:
-            text += f'  ·  {record.unattributed} without an owner'
-        if record.metrics:
-            text += (f'\nReadings {fmt_number(record.metrics.get("ocr_calls", 0))}  ·  Captures dropped '
+            text += f'  ·  {fmt_number(record.unattributed)} results from outside the party'
+        if record.metrics and self.app.prefs['technical']:
+            text += (f'\nEvents {fmt_number(record.events)}  ·  Readings {fmt_number(record.metrics.get("ocr_calls", 0))}  ·  Captures dropped '
                      f'{fmt_number(record.metrics.get("dropped_frames", 0))}  ·  Lost continuity '
                      f'{fmt_number(record.metrics.get("uncertain_frames", 0))}')
         self.summary.set(text)
@@ -696,8 +835,7 @@ class SessionsPage(Page):
             return
         self._current_at = mine.version, int(time.time()) // 5
         report = app.get_report()
-        self.summary.set(f'{fmt_clock(report["duration"]) if report["events"] else "0:00"} of reading  ·  '
-                         f'{fmt_number(report["events"])} events')
+        self.summary.set(f'Tracked for {fmt_clock(report["duration"]) if report["events"] else "0:00"}')
         self.show_totals(report['totals'], report['pets_by_owner'], report['duration'])
         values = (mine.mezzes, mine.counts['resist'] + mine.counts['immune'], mine.counts['interrupt'],
                   sum(a for _, a in mine.taken.values()))
@@ -710,17 +848,7 @@ class SettingsPage(Page):
 
     def build(self):
         app, prefs = self.app, self.app.prefs
-        windows = self.section('Game windows')
-        self.regions = {}
-        for window, hint in ((PERSONAL, 'Your numbers, timers and resists'), (PARTY, 'The damage of the other players')):
-            line = windows.row(SHORT_TITLES[window], hint)
-            button(line, 'Choose area', lambda w=window: app.select_region(w)).pack(side='right')
-            if window == PARTY:
-                self.remove_party = button(line, 'Remove', app.clear_party_region)
-            self.regions[window] = label(line, '', color=t.SOFT)
-            self.regions[window].pack(side='right', padx=t.px(16))
-        line = windows.row('Test the reading', 'Shows the image and the text read from each window, side by side.')
-        button(line, 'Test now', lambda: ReadingTest(app), primary=True).pack(side='right')
+        self.windows = WindowRows(self.section('Chat windows'), app)
 
         columns = tk.Frame(self.body, bg=t.BG)
         columns.pack(fill='x')
@@ -742,72 +870,89 @@ class SettingsPage(Page):
             self.controls[key].pack(side='right')
 
         overlay = self.section('Overlay', sides[0])
-        switch(overlay, 'show_timers', 'Timers')
-        switch(overlay, 'show_party', 'Party DPS', 'Always there when expanded.')
+        switch(overlay, 'show_timers', 'Show timers')
+        switch(overlay, 'show_party', 'Show party', 'The largest view always has it.')
         choice(overlay, 'overlay_size', 'Size', text=str)
         ttk.Scale(overlay.row('Opacity'), variable=app.opacity, from_=0.55, to=1.0, length=t.px(170),
                   command=lambda _: (app.set_opacity(), app.save_preferences_soon())).pack(side='right', pady=t.px(8))
-        switch(overlay, 'only_with_game', 'Only with the game in front', 'Hides the overlay when you switch to another program.')
+        switch(overlay, 'only_with_game', 'Only over the game', 'Hides it while you use another program.')
 
-        counting = self.section('Counting', sides[0])
-        choice(counting, 'dps_window', 'DPS measured over')
-        choice(counting, 'fight_idle', 'A fight ends after', 'Without combat messages.')
+        counting = self.section('Combat', sides[0])
+        choice(counting, 'dps_window', 'DPS over the last')
+        choice(counting, 'fight_idle', 'A fight ends after', 'This long without combat.')
 
-        warnings = self.section('Timers and alerts', sides[1])
-        choice(warnings, 'warn_seconds', 'Warn before the end', 'Mezzes and debuffs.')
+        warnings = self.section('Alerts', sides[1])
+        choice(warnings, 'warn_seconds', 'Warn me before the end', 'Of mezzes and debuffs.')
         switch(warnings, 'sound', 'Sound')
         switch(warnings, 'alert_mez', 'Mez ending or broken')
         switch(warnings, 'alert_resist', 'Ability resisted')
         switch(warnings, 'alert_buff', 'Buff ending', 'Up to 2 minutes before.')
-        switch(warnings, 'show_estimated', 'Show estimated ends', 'When the game does not confirm the end.')
+        switch(warnings, 'show_estimated', 'Show estimated timers', 'The ones the game does not confirm.')
 
         shortcuts = self.section('Shortcuts', sides[1])
-        for action, title in (('size', 'Change overlay size'), ('pause', 'Pause or resume'),
+        for action, title in (('size', 'Change overlay size'), ('pause', 'Start or pause'),
                               ('new_session', 'New session')):
             ShortcutButton(shortcuts.row(title), app, action).pack(side='right')
 
-        news = self.section('Updates')
-        line = news.row(f'Version {APP_VERSION}', 'Updates never touch the history or the settings.')
+        help_ = self.section('Help')
+        button(help_.row('Setup guide', 'The first steps again, with the chat filters to turn on.'), 'Open guide',
+               lambda: app.main_ui.show_page('setup')).pack(side='right')
+        button(help_.row('Report a problem', 'Saves a file to send to whoever helps you. It has the text of your combat '
+                         'chat, with the names in it.'), 'Save report...', app.export_diagnostic).pack(side='right')
+        line = help_.row(f'Version {APP_VERSION}', 'Updating keeps your sessions and settings.')
         self.update_action = button(line, '', app.updater.press)
         self.update_action.pack(side='right')
         self.update_text = label(line, '', color=t.SOFT)
         self.update_text.pack(side='right', padx=t.px(16))
-        switch(news, 'check_updates', 'Look on opening', 'Asks GitHub whether there is a new version. It only installs when you press Update.')
+        switch(help_, 'check_updates', 'Check for updates at startup', 'Nothing is installed until you say so.')
+        help_.row('Credits', 'Made by players. Not connected to the makers of Monsters & Memories. Ability data from '
+                  'The Games Wiki (CC BY-NC-SA 4.0). Text reader adapted from Battleglass, with permission.')
         self.show_update(app.updater)
 
-        base = self.section('Abilities', self.body)
-        line = base.row('Ability list', 'Community data: The Games Wiki, licence CC BY-NC-SA 4.0. '
-                        'You can add your own from CSV or JSON.')
+        foot = tk.Frame(self.body, bg=t.BG)
+        foot.pack(fill='x', pady=(0, t.px(16)))
+        self.advanced_button = button(foot, 'Show advanced settings', self.toggle_advanced)
+        self.advanced_button.pack(side='left')
+        self.advanced = Section(self.body, 'Advanced')  # placed by toggle_advanced
+        line = self.advanced.row('Ability list', 'Add or correct abilities from a CSV or JSON file.')
         button(line, 'Import...', app.import_abilities).pack(side='right')
         self.base_text = label(line, '', color=t.SOFT)
         self.base_text.pack(side='right', padx=t.px(16))
-
-        tech = self.section('Diagnostic')
-        button(tech.row('Export diagnostic', 'To investigate wrong readings.'), 'Export...',
-               app.export_diagnostic).pack(side='right')
-        line = tech.row('Record the images that are read', 'To find out why something was misread. They stay on this '
-                        'computer, up to 500 MB each time.')
+        line = self.advanced.row('Record chat images', 'Helps to find out why something was read wrong. They stay on this '
+                                 'computer, up to 500 MB each time.')
         self.controls['record_images'] = Switch(line, prefs['record_images'], lambda on: app.set_pref('record_images', on))
         self.controls['record_images'].pack(side='right')
         button(line, 'Open folder', app.open_recordings).pack(side='right', padx=t.px(8))
-        line = tech.row('Tesseract', 'Reads what the letters of the game cannot explain.')
+        line = self.advanced.row('Tesseract', 'The program that reads what the game letters cannot.')
         button(line, 'Browse...', app.pick_tesseract).pack(side='right')
-        ttk.Entry(line, textvariable=app.tesseract, width=44, font=t.font(13)).pack(side='right', padx=t.px(8))
-        line = tech.row('Technical details')
-        self.details = tk.Label(tech, bg=t.PANEL, fg=t.SOFT, font=('Consolas', -t.px(13)), justify='left', anchor='w')
-        wrap_to_width(self.details, tech, t.px(2 * Section.PAD))
-        self.details_button = button(line, 'Show', self.toggle_details)
-        self.details_button.pack(side='right')
+        ttk.Entry(line, textvariable=app.tesseract, width=40, font=t.font(13)).pack(side='right', padx=t.px(8))
+        line = self.advanced.row('Technical details', 'Shown here and in saved sessions.')
+        self.controls['technical'] = Switch(line, prefs['technical'], self.show_technical)
+        self.controls['technical'].pack(side='right')
+        self.details = tk.Label(self.advanced, bg=t.PANEL, fg=t.SOFT, font=('Consolas', -t.px(13)), justify='left', anchor='w')
+        wrap_to_width(self.details, self.advanced, t.px(2 * Section.PAD))
+        if prefs['technical']:
+            self.details.pack(fill='x', pady=(t.px(6), 0))
         self.refresh()
 
     def show_update(self, updater):
         set_text(self.update_text, updater.text)
         set_text(self.update_action, updater.action, state='normal' if updater.usable and not updater.busy else 'disabled')
 
-    def toggle_details(self):
-        shown = bool(self.details.winfo_manager())
-        self.details.pack_forget() if shown else self.details.pack(fill='x', pady=(t.px(6), 0))
-        self.details_button.configure(text='Show' if shown else 'Hide')
+    def toggle_advanced(self):
+        shown = bool(self.advanced.winfo_manager())
+        if shown:
+            self.advanced.pack_forget()
+        else:
+            self.advanced.pack(fill='x', pady=(0, t.px(16)))
+            self.update_view(None)
+            self.update_idletasks()
+            self.canvas.yview_moveto(1)
+        set_text(self.advanced_button, 'Show advanced settings' if shown else 'Hide advanced settings')
+
+    def show_technical(self, on):
+        self.app.set_pref('technical', on)
+        self.details.pack(fill='x', pady=(t.px(6), 0)) if on else self.details.pack_forget()
         self.update_view(None)
 
     def opened(self):
@@ -815,20 +960,13 @@ class SettingsPage(Page):
 
     def refresh(self):
         app = self.app
-        for window, region in ((PERSONAL, app.region), (PARTY, app.party_region)):
-            missing = 'The screen changed: choose again' if app.region_needs_review else 'Not chosen'
-            set_text(self.regions[window], f'{region["width"]} × {region["height"]} px' if region else missing,
-                     fg=t.SOFT if region else t.WARN)
-        if app.party_region:
-            self.remove_party.pack(side='right', padx=(0, t.px(8)))
-        else:
-            self.remove_party.pack_forget()
+        self.windows.refresh()
         mine = [a for a in app.catalog.of_class(app.my_class.get()) if a.status != 'removed']
         total = sum(a.status != 'removed' for a in app.catalog.abilities)
         set_text(self.base_text, f'{len(mine)} for {app.my_class.get()}, {total} in total' if mine and app.my_class.get() else f'{total} in total')
 
     def update_view(self, _view):
-        if self.details.winfo_manager():
+        if self.advanced.winfo_manager() and self.app.prefs['technical']:
             set_text(self.details, self.app.diagnostic_text())
 
 
@@ -869,10 +1007,10 @@ class ShortcutButton(tk.Frame):
 class ReadingTest(Dialog):
     """One reading of each window, without counting anything."""
     def __init__(self, app):
-        super().__init__(app, 'Test the reading')
+        super().__init__(app, 'Check the text')
         self.done = []
         if not app.regions():
-            label(self, 'Choose the area of a game window first.').pack()
+            label(self, 'Choose the area of a chat window first.').pack()
             return
         self.note = label(self, 'Reading...', 14, color=t.MUTED)
         self.note.pack(anchor='w')
@@ -896,7 +1034,7 @@ class ReadingTest(Dialog):
                     result = reader.scan(image)
                 finally:
                     reader.close()
-                found.append((window, image, result.lines or [], result.tesseract_ms))
+                found.append((window, image, result.lines or []))
             self.done.append(found)
         except Exception as exc:
             self.done.append(exc)
@@ -910,19 +1048,21 @@ class ReadingTest(Dialog):
         found = self.done[0]
         if isinstance(found, Exception):
             self.app.note_error('Reading test', found)
-            set_text(self.note, f'The reading failed: {found}', fg=t.WARN)
+            set_text(self.note, f'The text could not be read: {found}', fg=t.WARN)
             return
         self.note.destroy()
         from PIL import ImageTk
         self.images = []
-        for window, image, lines, ms in found:
-            label(self, f'{TITLES[window]}, read in {ms / 1000:.1f} s', 15, True).pack(anchor='w', pady=(t.px(8), t.px(6)))
+        label(self, 'The text on the right should match the picture on the left. If a part is missing, choose the area again.',
+              14, color=t.SOFT, wraplength=t.px(880)).pack(anchor='w')
+        for window, image, lines in found:
+            label(self, TITLES[window], 15, True).pack(anchor='w', pady=(t.px(14), t.px(6)))
             row = tk.Frame(self, bg=t.BG)
             row.pack(fill='x')
             small = image.copy()
             small.thumbnail((t.px(480), t.px(260)))
             self.images.append(ImageTk.PhotoImage(small, master=self))
             tk.Label(row, image=self.images[-1], bg=t.NAV, bd=0).pack(side='left', anchor='n')
-            label(row, '\n'.join(line[:90] for line in lines[-14:]) or 'No text read.', 13, color=t.SOFT,
+            label(row, '\n'.join(line[:90] for line in lines[-14:]) or 'No text found. Is the chat visible, with a black background?', 13, color=t.SOFT,
                   wraplength=t.px(420)).pack(side='left', anchor='n', padx=(t.px(16), 0))
         button(self, 'Close', self.destroy).pack(anchor='e', pady=(t.px(16), 0))

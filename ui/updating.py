@@ -25,9 +25,9 @@ class Updater:
         self.release: updates.Release | None = None
         self.installer = None  # set only when the app must close and hand over
         self.busy = False
-        self.text = ('No new version yet.' if self.usable else
-                     'The place to look for updates is not set yet.' if places.INSTALLED else
-                     'Only in the installed app. This one runs from a folder.')
+        self.text = ('' if self.usable else
+                     'Updates are not available.' if places.INSTALLED else
+                     'Updates need the installed app.')
         self.answers: queue.Queue = queue.Queue()
         if self.folder:
             outcome = updates.result(self.folder, APP_VERSION)
@@ -52,7 +52,7 @@ class Updater:
 
     def look(self, quiet=False):
         if self.usable and not self.busy:
-            self.text = 'Looking...'
+            self.text = 'Checking...'
             self._run(lambda: updates.check(APP_VERSION, self.url), 'checked', quiet)
 
     def press(self):
@@ -64,7 +64,7 @@ class Updater:
             return
         release = self.release
         notes = f'\n\n{release.notes}' if release.notes else ''
-        reading = '\n\nThe current reading stops.' if self.app.capturing else ''
+        reading = '\n\nTracking stops.' if self.app.capturing else ''
         if not messagebox.askyesno('Update', f'Install version {release.version}? The app closes, updates and opens again. '
                                    f'Your history and settings stay.{reading}{notes}'):
             return
@@ -117,7 +117,7 @@ class Updater:
 
     @property
     def action(self) -> str:
-        return 'Update' if self.release else 'Look'
+        return 'Update' if self.release else 'Check now'
 
 
 def ask_for_old_data(root: tk.Tk, search, inspect, bring) -> bool:

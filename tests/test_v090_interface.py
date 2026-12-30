@@ -179,6 +179,7 @@ class Interface(AppCase):
 
     def test_every_class_and_page_settles(self):
         app, now = self.ui, time.time()
+        app.main_ui.show_page('combat')
         app.ingest_lines(['You hit a tundra wolf for 50 points of damage.', 'a tundra wolf resisted your Omen of Lethargy V.',
                           'A tundra wolf hits YOU for 9 points of damage.'], now)
         for ability in ('Mesmerize', 'Exhaustion'):
@@ -213,7 +214,7 @@ class Interface(AppCase):
         self.assertEqual(shown, {'minimized': [], 'normal': [0, 1, 2], 'expanded': [0, 1, 2, 3]})
         self.assertEqual([row[:4] for row in overlay.body.tables._data if row[0]],
                          [('Your damage', 'Hits', 'Misses', 'Damage'), ('Hit', '1', '1', '50'),
-                          ('Resists', '', 'Resisted', '%'), ('Exhaustion', '', '1', '?'),
+                          ('Resists', '', 'Resisted', '%'), ('Exhaustion', '', '1', '–'),
                           ('Your healing', '', 'Heals', 'Healed'), ('Touch of Nature', '', '1', '13')])
         overlay.step(1)  # already the largest
         self.assertEqual(app.prefs['overlay_level'], 'expanded')

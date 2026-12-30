@@ -1,5 +1,12 @@
 # History of M&M Companion (formerly M&M Party Meter)
 
+## v0.9.0-beta12: Easier to start, simpler to read
+
+- **Get started** opens the first time: your character, your chat windows and the filters to turn on in the game.
+- Texts say what to do and what you get. Technical figures are out of the way.
+- **Settings** has a **Help** section with the setup guide, problem reports and updates. Ability import, recordings, Tesseract and technical details are under **Show advanced settings**.
+- Reading, counting and saved sessions are the same as before.
+
 ## v0.9.0-beta11: No more swapped amounts
 
 - When several hits came at once, a new hit could take the amount of a similar one that was in the same place before. The app now reads a few of the known lines again each time the log moves, to be sure that they are the same.

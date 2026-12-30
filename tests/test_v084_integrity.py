@@ -273,10 +273,10 @@ class ResilientApp(unittest.TestCase):
     def test_quiet_screen_is_not_reported_as_stale(self):
         self.ui.capturing = True
         self.ui.last_ocr_wall = 1.0
-        self.assertEqual(self.ui.capture_quality()[0], 'Data out of date')
+        self.assertEqual(self.ui.capture_quality()[0], 'Running behind')
         self.ui.msg_queue.put(('capture', False, 1.0, 0, 0, '', self.ui.generation))
         self.tick()
-        self.assertIn('Reading', self.ui.capture_quality()[0])
+        self.assertIn('Tracking', self.ui.capture_quality()[0])
         self.ui.capturing = False
 
     def test_capture_recovers_with_a_new_handle(self):

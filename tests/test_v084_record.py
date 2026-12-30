@@ -109,6 +109,7 @@ class AppRecord(AppCase):
         self.assertIsNone(ui.stats.get_info('metrics'))
         record = inspect_archive(enumerate_archives(self.d / 'sessions')[0])
         self.assertEqual((record.metrics['ocr_calls'], record.metrics['dropped_frames']), (4, 4))
+        ui.set_pref('technical', True)
         ui.main_ui.show_page('sessions')
         page = ui.main_ui.pages['sessions']
         page.select(page.items[0])

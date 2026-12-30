@@ -5,7 +5,7 @@
 | File | Responsibility |
 | --- | --- |
 | `ui/view.py` | Turns the state into text and rows; `LAYOUTS` decides the blocks of Combat by class |
-| `ui/main_window.py` | The four pages; only the visible one is refreshed |
+| `ui/main_window.py` | The four pages and the first steps; only the visible one is refreshed |
 | `ui/overlay.py` | The clickable bar and the click-through body under it: place, size, session buttons, covered-area warning |
 | `ui/widgets.py`, `ui/theme.py` | Parts and colours. Sizes are pixels at 100%, multiplied by the scale of the screen |
 | `ui/ornaments.py` | Frames, rules, bar segments, the castle and the app icon, all drawn by code |
@@ -22,13 +22,15 @@ Look:
 - Decoration stays in the margins and never goes behind text. It is drawn again only when a size changes.
 - The fonts are sharpest at whole multiples of their grid, so `theme.font` prefers those sizes. They have one weight: emphasis is a colour, not bold.
 
+Texts are for players: what to do and what they get, never how the app works inside. Technical figures appear only with **Technical details** on, in the advanced settings.
+
 Rules:
 
 - The 100 ms cycle (`App.poll`) only touches the countdowns. The rest is refreshed when there are new results or once a second.
 - Text that wraps uses `wrap_to_width`, with `fill='x'`. Without it, the window may keep resizing itself for ever.
 - Click-through belongs to a whole window on Windows, so the overlay is two windows. Its styles go only on the outer window (`wm_frame()`), never on `winfo_id()`.
 - The overlay never opens a question over the game: ending and restarting take two clicks instead.
-- `attempts` and `percent` of the resists are `None` when the casts are not seen; the page shows "?".
+- `attempts` and `percent` of the resists are `None` when the casts are not seen; the page shows "–".
 
 ## Reading the windows
 

@@ -62,10 +62,10 @@ class ReadingStopped(AppCase):
         ui.msg_queue.put(('error', 'OCR: broken', ui.generation))
         ui.drain_messages()
         ui.render()
-        self.assertEqual(ui.capture_quality(), ('Reading stopped by an error', False))
-        self.assertEqual(ui.overlay.line(), ('Reading stopped by an error', theme.WARN))
+        self.assertEqual(ui.capture_quality(), ('Stopped by a problem', False))
+        self.assertEqual(ui.overlay.line(), ('Stopped by a problem', theme.WARN))
         ui.close_session('End')
-        self.assertEqual(ui.capture_quality()[0], 'Not reading')
+        self.assertEqual(ui.capture_quality()[0], 'Not started')
 
     def test_images_left_out_on_purpose_are_counted(self):
         ui = self.open()

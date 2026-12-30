@@ -104,7 +104,7 @@ class MainWindowTests(unittest.TestCase):
     def test_four_pages_and_overlay_share_controller_actions(self):
         from ui.main_window import CombatPage, GroupPage, SessionsPage, SettingsPage
         pages=self.ui.main_ui.pages
-        self.assertEqual(set(pages), {'combat','group','sessions','settings'})
+        self.assertEqual(set(pages), {'setup','combat','group','sessions','settings'})
         self.assertIsInstance(pages['combat'],CombatPage)
         self.assertIsInstance(pages['group'],GroupPage)
         self.assertIsInstance(pages['sessions'],SessionsPage)
