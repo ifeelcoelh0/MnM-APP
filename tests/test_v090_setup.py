@@ -1,4 +1,5 @@
-"""v0.9.0-beta12: the first steps, and technical text only when asked for."""
+"""The start screen, the first steps, and technical text only when asked for."""
+from types import SimpleNamespace
 from unittest import mock
 
 from tests_support import GRAPHICAL, AppCase
@@ -57,3 +58,39 @@ class FirstSteps(AppCase):
         self.assertIn('Rows read with the letters of the game', page.details.cget('text'))
         page.toggle_advanced()
         self.assertEqual(page.advanced.winfo_manager(), '')
+
+
+@GRAPHICAL
+class StartScreen(AppCase):
+    def setUp(self):
+        super().setUp()
+        self.ui = self.open()
+        self.main, self.screen, self.updater = self.ui.main_ui, self.ui.main_ui.start_screen, self.ui.updater
+
+    def buttons(self):
+        return [(b.cget('text'), str(b.cget('state'))) for b in (self.screen.update_button, self.screen.go_on)]
+
+    def test_going_on_works_while_it_checks(self):
+        self.updater.usable = self.updater.busy = True
+        self.updater.text = 'Checking for updates...'
+        self.main.show_update(self.updater)
+        self.assertEqual(self.buttons(), [('Check for updates', 'disabled'), ('Get started', 'normal')])
+        self.assertEqual(self.screen.state.cget('text'), 'Checking for updates...')
+        self.screen.go_on.invoke()
+        self.assertEqual((self.main.start_screen, self.main.selected_page), (None, 'setup'))
+        self.main.show_update(self.updater)  # the answer comes later
+
+    def test_a_new_version_is_announced_and_installs_without_another_question(self):
+        self.updater.usable, self.updater.release = True, SimpleNamespace(version='9.9.9', notes='')
+        self.updater.text = self.updater.available
+        self.main.show_update(self.updater)
+        self.assertEqual(self.buttons(), [('Update', 'normal'), ('Get started', 'normal')])
+        self.assertEqual((self.screen.news.cget('text'), self.screen.box.winfo_manager()), ('Version 9.9.9 is available', 'pack'))
+        with mock.patch.object(self.updater, '_run') as run, mock.patch('ui.updating.messagebox') as box:
+            self.screen.update_button.invoke()
+        run.assert_called_once()
+        box.askyesno.assert_not_called()
+
+    def test_going_to_a_page_leaves_it(self):
+        self.ui.show_settings()
+        self.assertIsNone(self.main.start_screen)

@@ -9,14 +9,14 @@ It reads the combat chat from the screen. It does not touch the files or the mem
 1. Download [**MnM_Companion_Setup.exe**](https://github.com/ifeelcoelh0/MnM-APP/releases/latest/download/MnM_Companion_Setup.exe) and open it.
 2. If Windows shows "Windows protected your PC", choose **More info → Run anyway**. It appears because the app is not signed.
 
-Nothing else is needed. New versions appear as an **Update** button in the app, and your sessions and settings stay.
+Nothing else is needed. When there is a new version, the app says so as it opens and **Update** installs it; your sessions and settings stay.
 
 ## Get started
 
 The app guides you the first time you open it:
 
 1. Write the name of your character and choose your class.
-2. In the game, set up a chat window for yourself and, if you want, one for the party. **Show filters** lists what to turn on. Use a black background and leave room for about 12 lines.
+2. In the game, set up a chat window for yourself and, if you want, one for the party. In **Settings > Chat Settings > Chat Filters**, choose each window and turn on what **Show filters** lists in the app. Use a black background and leave room for about 12 lines.
 3. In the app, press **Choose area** and drag a box around the text of each window.
 4. Press **Start tracking** and play.
 

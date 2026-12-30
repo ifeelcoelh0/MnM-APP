@@ -122,9 +122,9 @@ def castle(sky=None) -> Image.Image:
     return image
 
 
-def emblem(master):
-    times = max(1, round(t.px(100) / 48))
-    return ImageTk.PhotoImage(castle(t.NAV).resize((48 * times, 48 * times), Image.Resampling.NEAREST), master=master)
+def emblem(master, size=100, background=t.NAV):
+    times = max(1, round(t.px(size) / 48))
+    return ImageTk.PhotoImage(castle(background).resize((48 * times, 48 * times), Image.Resampling.NEAREST), master=master)
 
 
 # The icon at small sizes: the moon behind three towers. N night, M moon, S stone, W window, B blood
