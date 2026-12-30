@@ -359,14 +359,14 @@ def published(older, latest):
     handle = wait('the old version opens', app_window(older))
     time.sleep(8)
     shoot('6-button')
-    # The update button is just above the golden one.
-    image, (left, top) = ImageGrab.grab().convert('RGB'), corner(handle)
-    golden = [y for y in range(top + 100, image.height) if image.getpixel((left + 40, y)) == (0xF0, 0xC7, 0x5E)]
+    # On the start screen the golden button is the update.
     user32.SetForegroundWindow(handle)
-    click(left + 90, golden[0] - 25)
-    question = wait('asks before installing', titled('Update'))
-    shoot('7-question')
-    press(question, 0x0D)
+    time.sleep(1)
+    image = ImageGrab.grab().convert('RGB')
+    gold = (0xF0, 0xC7, 0x5E)
+    x, y = next((x + 40, y + 6) for y in range(100, image.height - 100, 3) for x in range(40, image.width - 100, 20)
+                if all(image.getpixel((x + i, y)) == gold for i in range(0, 80, 4)))
+    click(x, y)
     handle = wait('the published version opens by itself', app_window(latest), 120)
     time.sleep(3)
     shoot('8-published')

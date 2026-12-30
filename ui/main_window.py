@@ -20,6 +20,7 @@ from timers import GROUP
 from windows import COMBINED, PARTY, PERSONAL, TITLES
 from . import ornaments, theme as t
 from .definitions import APP_NAME, APP_VERSION, MODES, fmt_clock, fmt_number, mode_label
+from .start_screen import StartScreen
 from .view import LAYOUTS, role_of
 from .widgets import (Choice, RankRows, ScrollArea, Section, Switch, Table, TimerRows, button, forget_measures,
                       label, set_text, title, wrap_to_width)
@@ -73,14 +74,22 @@ class MainWindow(tk.Frame):
                           ('settings', SettingsPage)):
             page = self.pages[key] = kind(area, app)
             page.grid(row=1, column=0, sticky='nsew')
-        self.selected_page = ''
+        self.selected_page, self.start_screen = '', None
         self.refresh_regions()
         self.show_page('combat' if app.region else 'setup')
+        self.start_screen = StartScreen(self, app, self.leave_start)
+        self.start_screen.place(relwidth=1, relheight=1)
+
+    def leave_start(self):
+        if self.start_screen:
+            self.start_screen.destroy()
+            self.start_screen = None
 
     def show_page(self, name):
         if name not in self.pages:
             raise ValueError(name)
         self.keep_typed()
+        self.leave_start()
         self.selected_page = name
         for key, b in self.nav_buttons.items():
             on = key == name
@@ -118,6 +127,8 @@ class MainWindow(tk.Frame):
             if not self.update_button.winfo_manager():
                 self.update_button.pack(side='bottom', fill='x', padx=t.px(12), before=self.health)
         self.pages['settings'].show_update(updater)
+        if self.start_screen:
+            self.start_screen.show(updater)
 
     def update_health(self):
         states = self.app.window_states()
@@ -522,13 +533,17 @@ class SetupPage(Page):
 
 # As the chat options of the game name them.
 FILTERS = {
-    'Personal window': ('Combat Hit: Mine, Victim, Pet', 'Combat Miss: Mine, Victim, Pet', 'Ability Hit Benefit: Mine, Victim, Pet',
-                        'Ability Hit Detriment: Mine, Victim, Pet', 'Damage Shield Hit: Mine, Victim', 'Ability Miss: Mine',
-                        'Ability Resist: Mine', 'Ability Status', 'Ability: Mine, Pet', 'Buff Tick Benefit: Mine, Victim',
+    'Personal window': ('Combat Hit: Mine, Victim, Pet', 'Combat Miss: Mine, Victim', 'Ability Hit Benefit: Mine, Victim',
+                        'Ability Hit Detriment: Mine, Victim', 'Damage Shield Hit: Mine, Victim', 'Ability Miss: Mine',
+                        'Ability Resist: Mine', 'Ability Status', 'Ability: Mine, Pet', 'Buff Tick Benefit: Mine',
                         'Buff Apply Benefit: Mine, Victim', 'Buff Fade Benefit: Mine, Victim', 'Buff Tick Detriment: Mine, Victim',
                         'Buff Apply Detriment: Mine', 'Buff Fade Detriment: Mine', 'Death: Me, Mine, Other', 'Line of Sight'),
-    'Party window': ('Combat Hit: Other Player', 'Ability Hit Detriment: Other', 'Ability: Other Player',
-                     'Damage Shield Hit: Other, Other Player', 'Buff Tick Detriment: Other'),
+    'Party window': ('Combat Hit: Pet, Other, Other Player', 'Ability Hit Detriment: Other, Other Player',
+                     'Damage Shield Hit: Other Player', 'Buff Tick Detriment: Other'),
+}
+EXTRA_FILTERS = {  # of the personal window
+    'Only if you have a pet': ('Ability Hit Benefit: Pet', 'Ability Hit Detriment: Pet'),
+    'To see healing over time on you': ('Buff Tick Benefit: Victim',),
 }
 
 
@@ -544,9 +559,14 @@ class FiltersDialog(Dialog):
         columns.pack(fill='x')
         for i, (window, names) in enumerate(FILTERS.items()):
             section = Section(columns, window)
+            first = section if not i else first
             section.grid(row=0, column=i, sticky='nsew', padx=(t.px(16) if i else 0, 0))
             for name in names:
                 label(section, name, 14).pack(anchor='w', pady=t.px(1))
+        for heading, names in EXTRA_FILTERS.items():
+            label(first, heading, 13, color=t.MUTED).pack(anchor='w', pady=(t.px(10), 0))
+            for name in names:
+                label(first, name, 14).pack(anchor='w', pady=t.px(1))
         button(self, 'Close', self.destroy).pack(anchor='e', pady=(t.px(16), 0))
 
 

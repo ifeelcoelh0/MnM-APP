@@ -28,13 +28,16 @@ class Updater:
         self.text = ('' if self.usable else
                      'Updates are not available.' if places.INSTALLED else
                      'Updates need the installed app.')
+        self.outcome = ''  # of an update made just before opening
         self.answers: queue.Queue = queue.Queue()
         if self.folder:
             outcome = updates.result(self.folder, APP_VERSION)
             if outcome == 'done':
-                app.status.set(f'Updated to version {APP_VERSION}.')
+                self.outcome = f'Updated to version {APP_VERSION}.'
             elif outcome:
-                app.status.set('The update was not completed. You are still on the previous version, with your data intact.')
+                self.outcome = 'The update was not completed. You still have the previous version, with all your data.'
+            if self.outcome:
+                app.status.set(self.outcome)
         if self.usable and app.prefs['check_updates']:
             self.look(quiet=True)
 
@@ -52,11 +55,12 @@ class Updater:
 
     def look(self, quiet=False):
         if self.usable and not self.busy:
-            self.text = 'Checking...'
+            self.text = 'Checking for updates...'
             self._run(lambda: updates.check(APP_VERSION, self.url), 'checked', quiet)
 
-    def press(self):
-        """The one button: look for a version, or install the one found."""
+    def press(self, ask=True):
+        """The one button: look for a version, or install the one found.
+        The start screen does not ask, because it already says what happens."""
         if self.busy or not self.usable:
             return
         if self.release is None:
@@ -65,7 +69,7 @@ class Updater:
         release = self.release
         notes = f'\n\n{release.notes}' if release.notes else ''
         reading = '\n\nTracking stops.' if self.app.capturing else ''
-        if not messagebox.askyesno('Update', f'Install version {release.version}? The app closes, updates and opens again. '
+        if ask and not messagebox.askyesno('Update', f'Install version {release.version}? The app closes, updates and opens again. '
                                    f'Your history and settings stay.{reading}{notes}'):
             return
         self.text = 'Downloading...'
@@ -92,7 +96,7 @@ class Updater:
         if error:
             self.text = error
         elif release:
-            self.text = f'Version {release.version} is available.'
+            self.text = self.available
         else:
             self.text = 'You have the latest version.'
         if not quiet:
@@ -114,6 +118,10 @@ class Updater:
         if self.installer:
             updates.expect(self.folder, self.release.version)
             updates.start_installer(self.installer)
+
+    @property
+    def available(self) -> str:
+        return f'Version {self.release.version} is available.' if self.release else ''
 
     @property
     def action(self) -> str:

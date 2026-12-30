@@ -1,5 +1,10 @@
 # History of M&M Companion (formerly M&M Party Meter)
 
+## v0.9.0-beta13: A start screen
+
+- The app opens on a start screen: go on, or install the new version when there is one. Going on never waits for the internet.
+- The guide says where the chat filters are in the game, and its list now includes the hits of the pets of other players.
+
 ## v0.9.0-beta12: Easier to start, simpler to read
 
 - **Get started** opens the first time: your character, your chat windows and the filters to turn on in the game.

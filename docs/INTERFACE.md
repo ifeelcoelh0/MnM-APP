@@ -6,6 +6,7 @@
 | --- | --- |
 | `ui/view.py` | Turns the state into text and rows; `LAYOUTS` decides the blocks of Combat by class |
 | `ui/main_window.py` | The four pages and the first steps; only the visible one is refreshed |
+| `ui/start_screen.py` | What opens first, over the main window: go on or update |
 | `ui/overlay.py` | The clickable bar and the click-through body under it: place, size, session buttons, covered-area warning |
 | `ui/widgets.py`, `ui/theme.py` | Parts and colours. Sizes are pixels at 100%, multiplied by the scale of the screen |
 | `ui/ornaments.py` | Frames, rules, bar segments, the castle and the app icon, all drawn by code |

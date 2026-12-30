@@ -9,7 +9,7 @@ It reads the combat chat from the screen. It does not touch the files or the mem
 1. Download [**MnM_Companion_Setup.exe**](https://github.com/ifeelcoelh0/MnM-APP/releases/latest/download/MnM_Companion_Setup.exe) and open it.
 2. If Windows shows "Windows protected your PC", choose **More info → Run anyway**. It appears because the app is not signed.
 
-Nothing else is needed. New versions appear as an **Update** button in the app, and your sessions and settings stay.
+Nothing else is needed. When there is a new version, the app says so as it opens and **Update** installs it; your sessions and settings stay.
 
 ## Get started
 
