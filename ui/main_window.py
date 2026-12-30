@@ -535,8 +535,8 @@ FILTERS = {
 class FiltersDialog(Dialog):
     def __init__(self, app):
         super().__init__(app, 'Chat filters')
-        label(self, 'In the game, make one chat window for yourself and another for the party. Give both a black background, '
-              'and turn on only these messages.', 14, color=t.SOFT, wraplength=t.px(620)).pack(anchor='w', pady=(0, t.px(14)))
+        label(self, 'In the game, make one chat window for yourself and another for the party. Give both a black background '
+              'and room for about 12 lines, and turn on only these messages.', 14, color=t.SOFT, wraplength=t.px(620)).pack(anchor='w', pady=(0, t.px(14)))
         columns = tk.Frame(self, bg=t.BG)
         columns.pack(fill='x')
         for i, (window, names) in enumerate(FILTERS.items()):

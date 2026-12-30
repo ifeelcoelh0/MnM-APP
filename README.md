@@ -16,7 +16,7 @@ Nothing else is needed. New versions appear as an **Update** button in the app, 
 The app guides you the first time you open it:
 
 1. Write the name of your character and choose your class.
-2. In the game, set up a chat window for yourself and, if you want, one for the party. **Show filters** lists what to turn on. Use a black background.
+2. In the game, set up a chat window for yourself and, if you want, one for the party. **Show filters** lists what to turn on. Use a black background and leave room for about 12 lines.
 3. In the app, press **Choose area** and drag a box around the text of each window.
 4. Press **Start tracking** and play.
 
