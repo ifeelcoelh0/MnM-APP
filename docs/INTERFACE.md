@@ -13,6 +13,9 @@
 | `fonts/` | The two pixel fonts; `native.add_fonts` loads them only for the app |
 | `personal.py` | The user's numbers, added up as they arrive |
 | `party_finder.py` | Who seems to be in the party, their classes, pets and spelling. It only suggests; `App.answer_suggestion` changes the party |
+| `game_frames.py` | Reads the target and party frames of the game, in areas the user may choose |
+| `targets.py`, `durations.py` | The enemy being fought; debuff durations learned from the chat |
+| `ui/icons.py`, `ui/class_picker.py` | The small drawings, as text; the class list that shows them |
 | `alerts.py` | When to warn |
 | `preferences.py` | Settings, accepted values and defaults; also converts what the Portuguese versions saved |
 | `native.py` | What only exists on Windows; does nothing on other systems |

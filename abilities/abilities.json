@@ -717,6 +717,7 @@
   {"class": "Spellblade", "name": "Aura of the Arcane", "category": "buff"},
   {"class": "Spellblade", "name": "Implosion", "category": "debuff"},
   {"class": "Spellblade", "name": "Arcane Frailty", "category": "debuff", "start": ["{target}'s arcane defenses weaken."], "source": "observed"},
+  {"class": "Spellblade", "name": "Kinetic Adherence", "category": "snare", "status": "uncertain", "start": ["{target}'s movements begin to slow."], "source": "observed"},
   {"class": "Spellblade", "name": "Kinetic Siphon", "category": "debuff"},
   {"class": "Spellblade", "name": "Static Field", "category": "dot"},
   {"class": "Spellblade", "name": "Arcane Infusion", "category": "stance"},

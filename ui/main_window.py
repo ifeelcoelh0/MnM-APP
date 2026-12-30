@@ -12,14 +12,15 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from catalog import CLASSES
 from engine import PLACEHOLDER
 from preferences import CHOICES, parse_shortcut
 from session_history import enumerate_archives, inspect_archive
 from timers import GROUP
-from windows import COMBINED, PARTY, PERSONAL, TITLES
+from windows import COMBINED, MEMBERS, PARTY, PERSONAL, TARGET, TITLES
 from . import ornaments, theme as t
 from .definitions import APP_NAME, APP_VERSION, MODES, fmt_clock, fmt_number, mode_label
+from .class_picker import ClassPicker
+from .icons import forget as forget_icons, icon
 from .start_screen import StartScreen
 from .view import LAYOUTS, role_of
 from .widgets import (Choice, RankRows, ScrollArea, Section, Switch, Table, TimerRows, button, forget_measures,
@@ -30,10 +31,11 @@ BIG_ARCHIVE = 2_000_000  # bytes; larger ones are read without freezing the wind
 
 
 class MainWindow(tk.Frame):
-    NAV = [('setup', 'Get started'), ('combat', 'Combat'), ('group', 'Group'), ('sessions', 'Sessions'), ('settings', 'Settings')]
+    NAV = [('setup', 'Guide'), ('combat', 'Combat'), ('group', 'Group'), ('sessions', 'Sessions'), ('settings', 'Settings')]
 
     def __init__(self, app):
         forget_measures()
+        forget_icons()
         t.setup(app.root)
         super().__init__(app.root, bg=t.BG)
         self.app = app
@@ -54,7 +56,7 @@ class MainWindow(tk.Frame):
             b = tk.Button(nav, text=name, command=lambda p=page: self.show_page(p), relief='flat', bd=0, anchor='w',
                           padx=t.px(12), pady=t.px(9), activebackground=t.LINE, activeforeground=t.ACCENT_TEXT,
                           highlightthickness=1, highlightbackground=t.NAV, highlightcolor=t.ACCENT, cursor='hand2')
-            if page != 'setup':  # only until there is something to read
+            if page != 'setup':  # refresh_regions places it
                 b.pack(fill='x', pady=1)
             self.nav_buttons[page] = b
         label(nav, f'v{APP_VERSION}', 12, color=t.MUTED).pack(side='bottom', anchor='w', padx=t.px(12))
@@ -77,7 +79,7 @@ class MainWindow(tk.Frame):
         self.selected_page, self.start_screen = '', None
         self.refresh_regions()
         self.show_page('combat' if app.region else 'setup')
-        self.start_screen = StartScreen(self, app, self.leave_start)
+        self.start_screen = StartScreen(self, app, self.leave_start, lambda: self.show_page('setup'))
         self.start_screen.place(relwidth=1, relheight=1)
 
     def leave_start(self):
@@ -110,11 +112,12 @@ class MainWindow(tk.Frame):
             self.pages['setup'].save_name()
 
     def refresh_regions(self):
-        step = self.nav_buttons['setup']
+        guide = self.nav_buttons['setup']  # first until there is something to read, then last
+        guide.pack_forget()
         if self.app.region:
-            step.pack_forget()
-        elif not step.winfo_manager():
-            step.pack(fill='x', pady=1, before=self.nav_buttons['combat'])
+            guide.pack(fill='x', pady=1, after=self.nav_buttons['settings'])
+        else:
+            guide.pack(fill='x', pady=1, before=self.nav_buttons['combat'])
         for page in ('setup', 'settings'):
             self.pages[page].refresh()
 
@@ -233,15 +236,8 @@ class Page(ScrollArea):
         return s
 
 
-def class_picker(parent, value, on_pick, none=NO_CLASS, width=15):
-    box = ttk.Combobox(parent, values=(none,) + CLASSES, state='readonly', width=width, font=t.font(14))
-    box.set(value or none)
-
-    def picked(_):
-        box.selection_clear()
-        on_pick('' if box.get() == none else box.get())
-    box.bind('<<ComboboxSelected>>', picked)
-    return box
+def class_picker(parent, value, on_pick, none=NO_CLASS):
+    return ClassPicker(parent, value, on_pick, none)
 
 
 class CombatPage(Page):
@@ -342,7 +338,7 @@ class CombatPage(Page):
 
     def refresh(self):
         app = self.app
-        self.class_box.set(app.my_class.get() or NO_CLASS)
+        self.class_box.set(app.my_class.get())
         window = app.prefs['dps_window']
         self.mode_box.configure(values=[mode_label(m, window) for m in MODES])
         self.mode_box.set(mode_label(app.mode.get(), window))
@@ -475,9 +471,30 @@ class WindowRows:
             self.remove.pack_forget()
 
 
+class FrameRows:
+    """Windows of the game that are not chat. The app works without them."""
+    def __init__(self, section, app):
+        self.app, self.lines = app, {}
+        for kind, name, hint in ((TARGET, 'Target', 'The enemy you selected. Without it, the overlay shows the last one you attacked.'),
+                                 (MEMBERS, 'Party list', 'The names and classes of your party, so you do not have to write them.')):
+            line = section.row(name, hint)
+            button(line, 'Choose area', lambda k=kind: app.select_region(k)).pack(side='right')
+            remove = button(line, 'Remove', lambda k=kind: app.clear_frame_region(k))
+            state = label(line, '', color=t.SOFT)
+            state.pack(side='right', padx=t.px(16))
+            self.lines[kind] = state, remove
+
+    def refresh(self):
+        for kind, (state, remove) in self.lines.items():
+            ready, moved = kind in self.app.frame_regions, kind in self.app.parked_frames
+            set_text(state, 'Ready' if ready else 'The screen changed: choose it again' if moved else 'Not chosen',
+                     fg=t.ACCENT if ready else t.WARN if moved else t.MUTED)
+            remove.pack(side='right', padx=(0, t.px(8))) if ready else remove.pack_forget()
+
+
 class SetupPage(Page):
     """The first steps, for somebody who has never seen the app."""
-    TITLE = 'Get started'
+    TITLE = 'Guide'
 
     def build(self):
         app = self.app
@@ -487,14 +504,15 @@ class SetupPage(Page):
         me = self.section('1. Your character')
         self.name = tk.StringVar()
         line = me.row('Name and class', 'Write the name as the game does.')
-        self.my_class = class_picker(line, app.my_class.get(), self.pick_class, width=18)
+        self.my_class = class_picker(line, app.my_class.get(), self.pick_class)
         self.my_class.pack(side='right')
         field = ttk.Entry(line, textvariable=self.name, width=20, font=t.font(14))
         field.pack(side='right', padx=t.px(8))
         field.bind('<Return>', lambda _: self.save_name())
         self._saved_name = None
         self.windows = WindowRows(self.section('2. Your chat windows'), app)
-        ready = self.section('3. Play')
+        self.frames = FrameRows(self.section('3. Target and party (optional)'), app)
+        ready = self.section('4. Play')
         self.go = button(ready.row('Start before you fight', 'A small bar with your numbers appears over the game. Play in a '
                                    'window or borderless window, not in full screen.'), 'Start tracking', self.start, primary=True)
         self.go.pack(side='right')
@@ -508,8 +526,9 @@ class SetupPage(Page):
         if name != self._saved_name:  # otherwise keep what is being typed
             self._saved_name = name
             self.name.set('' if name == PLACEHOLDER else name)
-        self.my_class.set(self.app.my_class.get() or NO_CLASS)
+        self.my_class.set(self.app.my_class.get())
         self.windows.refresh()
+        self.frames.refresh()
         ready = bool(self.app.region)
         self.go.configure(state='normal' if ready else 'disabled', bg=t.ACCENT if ready else t.BUTTON)
         self.go.outline(t.ACCENT if ready else t.BUTTON_LINE)
@@ -605,6 +624,7 @@ class GroupPage(Page):
         app.player_choice.trace_add('write', lambda *_: self.show_forget())
 
         pets = self.section('Pets')
+        tk.Label(pets.head, image=icon(pets, 'pet', 1.5), bg=t.PANEL, bd=0).pack(side='left', padx=t.px(10))
         self.pets = tk.Frame(pets, bg=t.PANEL)
         self.pets.pack(fill='x')
         self.pets.columnconfigure(1, weight=1)
@@ -665,7 +685,7 @@ class GroupPage(Page):
 
     def refresh(self):
         app, config = self.app, self.app.config
-        self.my_class.set(app.my_class.get() or NO_CLASS)
+        self.my_class.set(app.my_class.get())
         self.known.configure(values=[n for n in app.roster.names if n not in config.members])
         self.owner_box.configure(values=config.members)
         if self.pet_owner.get() not in config.members:
@@ -872,6 +892,7 @@ class SettingsPage(Page):
     def build(self):
         app, prefs = self.app, self.app.prefs
         self.windows = WindowRows(self.section('Chat windows'), app)
+        self.frames = FrameRows(self.section('Target and party (optional)'), app)
 
         columns = tk.Frame(self.body, bg=t.BG)
         columns.pack(fill='x')
@@ -918,8 +939,6 @@ class SettingsPage(Page):
             ShortcutButton(shortcuts.row(title), app, action).pack(side='right')
 
         help_ = self.section('Help')
-        button(help_.row('Setup guide', 'The first steps again, with the chat filters to turn on.'), 'Open guide',
-               lambda: app.main_ui.show_page('setup')).pack(side='right')
         button(help_.row('Report a problem', 'Saves a file to send to whoever helps you. It has the text of your combat '
                          'chat, with the names in it.'), 'Save report...', app.export_diagnostic).pack(side='right')
         line = help_.row(f'Version {APP_VERSION}', 'Updating keeps your sessions and settings.')
@@ -984,6 +1003,7 @@ class SettingsPage(Page):
     def refresh(self):
         app = self.app
         self.windows.refresh()
+        self.frames.refresh()
         mine = [a for a in app.catalog.of_class(app.my_class.get()) if a.status != 'removed']
         total = sum(a.status != 'removed' for a in app.catalog.abilities)
         set_text(self.base_text, f'{len(mine)} for {app.my_class.get()}, {total} in total' if mine and app.my_class.get() else f'{total} in total')

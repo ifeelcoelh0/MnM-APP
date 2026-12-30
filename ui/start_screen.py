@@ -9,7 +9,7 @@ from .widgets import button, label, set_text, title
 
 class StartScreen(tk.Frame):
     """Covers the main window until the user goes on. Going on never waits for the internet."""
-    def __init__(self, parent, app, on_leave):
+    def __init__(self, parent, app, on_leave, on_guide):
         super().__init__(parent, bg=t.BG)
         self.app, self.found = app, None
         middle = tk.Frame(self, bg=t.BG)
@@ -26,6 +26,9 @@ class StartScreen(tk.Frame):
         self.note = label(self.box, 'The app closes, updates and opens again. Your sessions and settings stay.', 13, color=t.SOFT)
         self.note.pack(pady=(t.px(6), 0))
         self.state = label(middle, '', 14, color=t.SOFT)
+        self.guide = button(middle, 'Guide', on_guide)
+        if app.region:  # without it, going on already opens the guide
+            self.guide.pack(side='bottom', pady=(t.px(12), 0))
         self.buttons = tk.Frame(middle, bg=t.BG)
         self.buttons.pack(side='bottom', pady=(t.px(20), 0))
         self.go_text = 'Continue' if app.region else 'Get started'

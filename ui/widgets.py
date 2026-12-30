@@ -6,6 +6,7 @@ import tkinter as tk
 from tkinter import font as tkfont, ttk
 
 from . import ornaments, theme as t
+from .icons import icon
 
 
 def label(parent, text='', size=14, bold=False, color=t.INK, **kw):
@@ -281,6 +282,28 @@ class TimerRows(Rows):
         self.set(items[2], w, y + self.u(19), text=note, font=small, fill=t.WARN if low else t.MUTED)
         self.set(items[3], left, y + self.u(19), text=fit(ability, small, room), font=small, fill=t.MUTED)
         self.draw_bar(items[4:], left, y + self.u(39), fraction or 0, color)
+
+
+class EffectRows(Rows):
+    """(picture, text, clock, fraction left or None, warning, note)"""
+    ROW, GAP = 40, 6
+
+    def create_row(self):
+        return (self.create_image(0, 0, anchor='nw'), self.create_text(0, 0, anchor='nw'), self.create_text(0, 0, anchor='ne'),
+                self.create_text(0, 0, anchor='nw'), *self.create_bar())
+
+    def draw(self, items, y, row):
+        picture, text, clock, fraction, low, note = row
+        w, left, font, small = self._width, self.u(42), self.f(14), self.f(12)
+        color = t.WARN if low else t.MUTED if fraction is None else t.ACCENT
+        self.set(items[0], 0, y + self.u(1), image=icon(self, picture, 2, self.factor))
+        self.set(items[1], left, y + self.u(1), font=font, fill=t.INK,
+                 text=fit(text, font, w - left - width_of(clock, font) - self.u(10)))
+        self.set(items[2], w, y + self.u(1), text=clock, font=font, fill=color)
+        self.set(items[3], left, y + self.u(19), text=note, font=small, fill=t.MUTED)
+        self.draw_bar(items[4:], left, y + self.u(23), fraction or 0, color)
+        for item in items[4:]:
+            self.itemconfigure(item, state='hidden' if fraction is None else 'normal')
 
 
 class TableRows(Rows):

@@ -4,8 +4,10 @@ from dataclasses import dataclass, field
 import math
 
 from engine import ranking, score
+from timers import MEASURED
 from . import theme as t
 from .definitions import fmt_clock, fmt_number, mode_label
+from .icons import KINDS
 
 CONTROL, HEALER, CASTER, MELEE = 'control', 'healer', 'caster', 'melee'
 ROLES = {'Enchanter': CONTROL, 'Bard': CONTROL, 'Cleric': HEALER, 'Druid': HEALER, 'Shaman': HEALER,
@@ -29,7 +31,9 @@ class View:
     dps: str = ''                                    # the user's, always
     fight: str = ''                                  # length of the current or last fight
     next_timer: tuple | None = None                  # (clock, ability, target, low), the first to end
-    timers: list = field(default_factory=list)       # every timer, mezzes first
+    target: str = ''                                 # the enemy being fought
+    on_target: list = field(default_factory=list)    # what the user has on it; see effect_row
+    elsewhere: list = field(default_factory=list)    # mezzes and debuffs on others, and buffs
     by_group: dict = field(default_factory=dict)
     ranking: list = field(default_factory=list)
     party_total: str = ''
@@ -58,22 +62,37 @@ def timer_row(timer, now: float, low: bool) -> tuple:
     return timer_clock(timer, now), timer.target, timer.ability, note, fraction, low
 
 
+def effect_row(timer, now: float, low: bool, named: bool) -> tuple:
+    """(picture, text, clock, fraction left or None, warning, note) for the overlay."""
+    left, clock = timer.remaining(now), timer_clock(timer, now)
+    unsure = left is not None and [r for r in timer.reasons if r != MEASURED]
+    return (KINDS.get(timer.category, 'weaken'), f'{timer.ability}: {timer.label}' if named else timer.ability,
+            f'~{clock}' if unsure else clock, None if left is None else round(left / timer.duration, 2), low,
+            'duration not known yet' if left is None else '')
+
+
 def show_timers(view: View, app, now: float) -> bool:
     """Refresh only the countdowns; returns whether anything visible changed."""
     active = app.timers.active(now)
     app.alerts.check(active, now)
     if not app.prefs['show_estimated']:
         active = [x for x in active if not x.estimated]
+    target, mob = app.targets.current(now)
+    on_target, elsewhere = [], []
+    for timer in active:
+        here = bool(target) and timer.group != 'buff' and timer.target.casefold() == target.casefold() and (
+            timer.mob == mob or timer.mob is None or mob is None)
+        (on_target if here else elsewhere).append(effect_row(timer, now, app.alerts.is_low(timer, now), not here))
     groups = {'mez': [], 'debuff': [], 'buff': []}
     for timer in active:
         groups[timer.group].append(timer_row(timer, now, app.alerts.is_low(timer, now)))
-    before = view.by_group, view.alert, view.next_timer
+    before = view.by_group, view.alert, view.next_timer, view.target, view.on_target, view.elsewhere
+    view.target, view.on_target, view.elsewhere = target, on_target, elsewhere
     view.by_group, view.alert = groups, app.alerts.current(now)
-    view.timers = groups['mez'] + groups['debuff'] + groups['buff']
     running = [x for x in active if x.remaining(now)]
     first = min(running, key=lambda x: x.remaining(now), default=None)
     view.next_timer = first and (timer_clock(first, now), first.ability, first.target, app.alerts.is_low(first, now))
-    return before != (view.by_group, view.alert, view.next_timer)
+    return before != (view.by_group, view.alert, view.next_timer, view.target, view.on_target, view.elsewhere)
 
 
 def rank_rows(report, app) -> list[tuple]:

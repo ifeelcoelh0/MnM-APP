@@ -21,6 +21,7 @@ MAY_HAVE_BROKEN = 'may have been broken by damage'
 READING_GAP = 'the reading stopped during the effect'
 MAY_HAVE_DIED = 'a target with this name died'
 STARTED_BY_HAND = 'started by hand'
+MEASURED = 'the duration was measured in your fights'
 _COMMON_NAME = re.compile(r'(?:an?|the)\s', re.I)
 
 
@@ -34,6 +35,8 @@ class Timer:
     breaks_on_damage: bool = False
     reasons: list[str] = field(default_factory=list)
     number: int = 1  # more than one target with this name
+    category: str = ''  # of the ability: slow, root, dot...
+    mob: int | None = None  # the enemy selected in the game when it started; see targets.py
 
     @property
     def estimated(self) -> bool:
@@ -62,15 +65,15 @@ class Timer:
 
 
 class TimerBoard:
-    def __init__(self, config, catalog):
-        self.config, self.catalog = config, catalog
+    def __init__(self, config, catalog, measured=lambda ability: None):
+        self.config, self.catalog, self.measured = config, catalog, measured
         self._timers: list[Timer] = []
 
     @staticmethod
     def _key(ability, target):
         return ability.casefold(), target.casefold()
 
-    def start(self, ability: str, target: str, at: float, reasons=()) -> Timer | None:
+    def start(self, ability: str, target: str, at: float, reasons=(), mob=None) -> Timer | None:
         """None when this kind of ability has no timer."""
         entries = self.catalog.find(ability, self.config.class_of(self.config.player_name))
         entry = next((e for e in entries if e.category in GROUP), None)
@@ -79,21 +82,29 @@ class TimerBoard:
         group = GROUP[entry.category]
         if group != 'buff' and target == self.config.player_name:
             return None  # the game already shows the debuffs on the user
-        timer = Timer(group, ability, target, at, entry.duration(split_rank(ability)[1]),
-                      entry.breaks_on_damage or group == 'mez', list(reasons))
+        duration, breaks = entry.duration(split_rank(ability)[1]), entry.breaks_on_damage or group == 'mez'
+        timer = Timer(group, ability, target, at, duration, breaks, list(reasons), category=entry.category, mob=mob)
+        if duration is None and not breaks:  # damage can end those early, so what was measured says little
+            timer.duration = self.measured(entry.name)
+            if timer.duration:
+                timer.doubt(MEASURED)
         same = [t for t in self._timers if self._key(t.ability, t.target) == self._key(ability, target)]
-        if _COMMON_NAME.match(target):
+        if not _COMMON_NAME.match(target):
+            self._timers = [t for t in self._timers if t not in same]
+            self._timers.append(timer)
+            return timer
+        if mob is not None:  # the game showed which one it was
+            renewed = next((t for t in same if t.mob == mob), None)
+        else:
             for t in same:
                 if t.remaining(at) != 0:
                     timer.doubt(SAME_NAME)
                     t.doubt(SAME_NAME)
-        # Nobody repeats an effect that has most of its time left: it is on
-        # another target with the same name. Otherwise the oldest one is renewed.
-        early = [t for t in same if t.duration and t.remaining(at) > t.duration / 2]
-        if not _COMMON_NAME.match(target):
-            self._timers = [t for t in self._timers if t not in same]
-        elif len(early) < len(same):
-            renewed = min((t for t in same if t not in early), key=lambda t: t.started)
+            # Nobody repeats an effect that has most of its time left: it is on
+            # another target with the same name. Otherwise the oldest one is renewed.
+            early = [t for t in same if t.duration and t.remaining(at) > t.duration / 2]
+            renewed = min((t for t in same if t not in early), key=lambda t: t.started, default=None)
+        if renewed:
             timer.number = renewed.number
             self.cancel(renewed)
         else:
@@ -107,9 +118,10 @@ class TimerBoard:
     def cancel(self, timer: Timer):
         self._timers = [t for t in self._timers if t is not timer]
 
-    def on_moment(self, m):
+    def on_moment(self, m, mob=None):
+        """`mob`: the enemy it is about, when the game showed which one."""
         if m.kind == 'effect_start':
-            self.start(m.ability, m.target, m.timestamp, [SHARED_MESSAGE] if len(m.alternatives) > 1 else [])
+            self.start(m.ability, m.target, m.timestamp, [SHARED_MESSAGE] if len(m.alternatives) > 1 else [], mob)
         elif m.kind in ('effect_end', 'awaken'):
             names = {n.casefold() for n in m.alternatives or (m.ability,)}
             ended = [t for t in self._on(m.target, m.timestamp)
@@ -119,10 +131,20 @@ class TimerBoard:
                 self.cancel(first)
         elif m.kind == 'death':
             for t in self._on(m.target, m.timestamp):
-                if _COMMON_NAME.match(t.target):
+                if mob is not None and t.mob is not None:
+                    if t.mob == mob:
+                        self.cancel(t)
+                elif _COMMON_NAME.match(t.target):
                     t.doubt(MAY_HAVE_DIED)
                 else:
                     self.cancel(t)
+
+    def on_target_death(self, target: str, at: float):
+        """The one being fought died: its debuffs went with it. A mez was on another one."""
+        debuffs = [t for t in self._on(target, at) if t.group == 'debuff' and t.mob is None]
+        if all(t.number == 1 for t in debuffs):
+            for t in debuffs:
+                self.cancel(t)
 
     def on_damage(self, target: str, at: float):
         for t in self._on(target, at):

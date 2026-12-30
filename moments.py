@@ -68,9 +68,11 @@ class MomentReader:
         if not text or re.search(r'\bfor\s+\S*\d', text, re.I):
             return None  # an amount belongs to the damage and healing reader
         player = self.config.player_name
-        found = [(kind, m, ability) for kind, pattern, ability in self.effects if (m := pattern.fullmatch(text))]
+        own = self.config.class_of(player)
+        found = [(kind, m, ability) for kind, pattern, ability in self.effects if (m := pattern.fullmatch(text))
+                 and (ability.status != 'uncertain' or ability.class_name == own)]  # others may share its message
         if found:
-            mine = [f for f in found if f[2].class_name == self.config.class_of(player)] or found
+            mine = [f for f in found if f[2].class_name == own] or found
             # Several spells share a message: the shortest never promises too much.
             kind, m, ability = min(mine, key=lambda f: (f[2].duration_s is None, f[2].duration_s or 0, f[2].name))
             names = tuple(sorted({f[2].name for f in mine if f[0] == kind}))

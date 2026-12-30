@@ -4,7 +4,8 @@ PERSONAL shows everything about the user; PARTY shows the damage of the others.
 COMBINED is a single window with everything, as in the versions before 0.9.
 """
 COMBINED, PERSONAL, PARTY = '', 'personal', 'party'
-TITLES = {COMBINED: 'Combat window', PERSONAL: 'Personal window', PARTY: 'Party window'}
+TARGET, MEMBERS = 'target', 'members'  # not chat: see game_frames.py
+TITLES = {COMBINED: 'Combat window', PERSONAL: 'Personal window', PARTY: 'Party window', TARGET: 'Target', MEMBERS: 'Party list'}
 
 
 def valid_region(region) -> bool:
