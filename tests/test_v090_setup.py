@@ -20,7 +20,7 @@ class FirstSteps(AppCase):
         self.assertEqual(str(self.page.go.cget('state')), 'disabled')
         self.ui.region = dict(AREA)
         self.ui.show_regions()
-        self.assertEqual((nav.winfo_manager(), str(self.page.go.cget('state'))), ('', 'normal'))
+        self.assertEqual((nav.winfo_manager(), str(self.page.go.cget('state'))), ('pack', 'normal'))  # always at hand
         self.ui.save_preferences()
         self.ui.close()
         self.assertEqual(self.open().main_ui.selected_page, 'combat')
@@ -94,3 +94,13 @@ class StartScreen(AppCase):
     def test_going_to_a_page_leaves_it(self):
         self.ui.show_settings()
         self.assertIsNone(self.main.start_screen)
+
+    def test_the_guide_is_one_click_away_once_set_up(self):
+        self.assertEqual(self.screen.guide.winfo_manager(), '')  # 'Get started' already opens it
+        self.ui.region = dict(AREA)
+        self.ui.save_preferences()
+        self.ui.close()
+        main = self.open().main_ui
+        self.assertEqual(main.start_screen.guide.winfo_manager(), 'pack')
+        main.start_screen.guide.invoke()
+        self.assertEqual((main.start_screen, main.selected_page), (None, 'setup'))

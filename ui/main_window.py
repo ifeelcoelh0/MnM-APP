@@ -30,7 +30,7 @@ BIG_ARCHIVE = 2_000_000  # bytes; larger ones are read without freezing the wind
 
 
 class MainWindow(tk.Frame):
-    NAV = [('setup', 'Get started'), ('combat', 'Combat'), ('group', 'Group'), ('sessions', 'Sessions'), ('settings', 'Settings')]
+    NAV = [('setup', 'Guide'), ('combat', 'Combat'), ('group', 'Group'), ('sessions', 'Sessions'), ('settings', 'Settings')]
 
     def __init__(self, app):
         forget_measures()
@@ -54,7 +54,7 @@ class MainWindow(tk.Frame):
             b = tk.Button(nav, text=name, command=lambda p=page: self.show_page(p), relief='flat', bd=0, anchor='w',
                           padx=t.px(12), pady=t.px(9), activebackground=t.LINE, activeforeground=t.ACCENT_TEXT,
                           highlightthickness=1, highlightbackground=t.NAV, highlightcolor=t.ACCENT, cursor='hand2')
-            if page != 'setup':  # only until there is something to read
+            if page != 'setup':  # refresh_regions places it
                 b.pack(fill='x', pady=1)
             self.nav_buttons[page] = b
         label(nav, f'v{APP_VERSION}', 12, color=t.MUTED).pack(side='bottom', anchor='w', padx=t.px(12))
@@ -77,7 +77,7 @@ class MainWindow(tk.Frame):
         self.selected_page, self.start_screen = '', None
         self.refresh_regions()
         self.show_page('combat' if app.region else 'setup')
-        self.start_screen = StartScreen(self, app, self.leave_start)
+        self.start_screen = StartScreen(self, app, self.leave_start, lambda: self.show_page('setup'))
         self.start_screen.place(relwidth=1, relheight=1)
 
     def leave_start(self):
@@ -110,11 +110,12 @@ class MainWindow(tk.Frame):
             self.pages['setup'].save_name()
 
     def refresh_regions(self):
-        step = self.nav_buttons['setup']
+        guide = self.nav_buttons['setup']  # first until there is something to read, then last
+        guide.pack_forget()
         if self.app.region:
-            step.pack_forget()
-        elif not step.winfo_manager():
-            step.pack(fill='x', pady=1, before=self.nav_buttons['combat'])
+            guide.pack(fill='x', pady=1, after=self.nav_buttons['settings'])
+        else:
+            guide.pack(fill='x', pady=1, before=self.nav_buttons['combat'])
         for page in ('setup', 'settings'):
             self.pages[page].refresh()
 
@@ -477,7 +478,7 @@ class WindowRows:
 
 class SetupPage(Page):
     """The first steps, for somebody who has never seen the app."""
-    TITLE = 'Get started'
+    TITLE = 'Guide'
 
     def build(self):
         app = self.app
@@ -918,8 +919,6 @@ class SettingsPage(Page):
             ShortcutButton(shortcuts.row(title), app, action).pack(side='right')
 
         help_ = self.section('Help')
-        button(help_.row('Setup guide', 'The first steps again, with the chat filters to turn on.'), 'Open guide',
-               lambda: app.main_ui.show_page('setup')).pack(side='right')
         button(help_.row('Report a problem', 'Saves a file to send to whoever helps you. It has the text of your combat '
                          'chat, with the names in it.'), 'Save report...', app.export_diagnostic).pack(side='right')
         line = help_.row(f'Version {APP_VERSION}', 'Updating keeps your sessions and settings.')
