@@ -186,7 +186,7 @@ class InTheApp(AppCase):
         ui.capturing = True
         ui.note_health('party', last_reconcile_state='scrolled-back')
         ui.note_health('personal', last_reconcile_state='matched')
-        self.assertEqual(ui.capture_quality(), ('Chat scrolled back', False))
+        self.assertEqual(ui.capture_quality(), ('The chat is scrolled up', False))
         ui.capturing = False
 
 

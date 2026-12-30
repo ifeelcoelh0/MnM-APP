@@ -331,7 +331,7 @@ class Overlay:
         buttons['minus'].show('minus', 'Show less', self.level != MINIMIZED)
         buttons['plus'].show('plus', 'Show more', self.level != EXPANDED)
         started = app.session_started()
-        buttons['run'].show(*(('pause', 'Pause reading') if app.capturing else
-                              ('play', 'Resume reading' if started else 'Start reading')))
+        buttons['run'].show(*(('pause', 'Pause') if app.capturing else
+                              ('play', 'Resume' if started else 'Start tracking')))
         buttons['end'].show('stop', 'End session and save', started)
         buttons['restart'].show('restart', 'Save and restart')

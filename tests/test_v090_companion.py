@@ -410,7 +410,7 @@ class CompanionApp(AppCase):
         self.ui.render()
         page = self.ui.main_ui.pages['combat']
         self.assertEqual([row[1:3] for row in page.blocks['mez'][0]._data], [('a bat', 'Mesmerize')])
-        self.assertEqual(page.blocks['resists']._shown, [('Exhaustion', '?', '1', '?')])
+        self.assertEqual(page.blocks['resists']._shown, [('Exhaustion', '–', '1', '–')])
 
     def test_personal_numbers_have_only_the_user(self):
         old = 'You hit a cat for 1 points of damage.'

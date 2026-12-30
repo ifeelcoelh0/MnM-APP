@@ -245,7 +245,9 @@ class App:
         self.my_class = tk.StringVar(value=self.config.class_of(self.config.player_name))
 
         self.tesseract = tk.StringVar(value=places.tesseract_path(self.ui_preferences.get('tesseract')))
-        self.status = tk.StringVar(value='Ready. Choose the areas in Settings and start reading.')
+        self.status = tk.StringVar(value='Ready.' if self.region else
+                                   'The size of the screen changed. Choose the chat windows again.' if self.region_needs_review else
+                                   'Welcome. Follow the steps to get started.')
         self.opacity = tk.DoubleVar(value=self.ui_preferences.get('opacity',0.89))
         self.overlay: Overlay | None = None
         self.view = None  # what the screens show; see ui/view.py
@@ -323,8 +325,8 @@ class App:
     def start_shortcuts(self):
         self.shortcuts.start(self.prefs['shortcuts'])
         if self.shortcuts.refused:
-            self.status.set('Shortcuts already used by another program: ' + ', '.join(self.shortcuts.refused)
-                            + '. Change them in Settings.')
+            self.status.set('Another program already uses ' + ', '.join(self.shortcuts.refused)
+                            + '. Choose other shortcuts in Settings.')
 
     def set_shortcut(self, action, text):
         if text in (keys for other, keys in self.prefs['shortcuts'].items() if other != action):
@@ -371,12 +373,12 @@ class App:
     def forget_player(self):
         name = self.player_choice.get().strip()
         if not name:
-            messagebox.showinfo('Known players', 'Choose the name to forget first.')
+            messagebox.showinfo('Forget player', 'Choose the name to forget first.')
             return
         if name.casefold() in {n.casefold() for n in self.config.members}:
-            messagebox.showwarning('Current party', 'Remove this player from the current party first.')
+            messagebox.showwarning('Forget player', 'Remove this player from the party first.')
             return
-        if messagebox.askyesno('Forget player', f'Remove {name} from the known players?'):
+        if messagebox.askyesno('Forget player', f'Remove {name} from the list of players you have played with?'):
             self.roster.remove(name)
             self.player_choice.set('')
             self.refresh_party_list()
@@ -390,7 +392,7 @@ class App:
         me = self.me.get().strip() or PLACEHOLDER
         distinct = {n.casefold() for n in players + [me]}
         if len(players) >= MAX_PARTY or len(distinct) != len(players) + 1:
-            messagebox.showerror('Party', 'Set up at most 6 players, with no repeated names.')
+            messagebox.showerror('Party', 'A party has at most 6 players, and each name only once.')
             return
         pets = {}
         for pair in self.pet_map.get().split(','):
@@ -433,7 +435,7 @@ class App:
         self.other.set(', '.join(players))
         self.refresh_party_list()
         self.render()
-        self.status.set('Party and pets updated. Earlier results did not change.')
+        self.status.set('Group saved.')
 
     def use_config(self, new: PartyConfig):
         self.config = self.moment_reader.config = self.timers.config = new
@@ -615,22 +617,22 @@ class App:
     def correct_history(self):
         """Explicit action: apply today's names and pet owners to this session."""
         if not self.save_events():
-            messagebox.showerror('Correct session', f'Some events are not saved yet.\n\n{self.last_error}')
+            messagebox.showerror('Fix results', f'Some results are not saved yet.\n\n{self.last_error}')
             return
         changes = self.stats.pending_corrections()
         if not changes:
-            messagebox.showinfo('Correct session', 'The results already match the current party and pets.')
+            messagebox.showinfo('Fix results', 'Nothing to fix: the results already match your group.')
             return
         moves = Counter((old, new + (f' (pet {pet})' if pet else '')) for _, old, new, pet in changes)
-        summary = '\n'.join(f'{old} → {new}: {count} events' for (old, new), count in moves.most_common(8))
-        if not messagebox.askyesno('Correct session', 'Use this only if a name or the owner of a pet was wrong.\n\n'
-                f'{summary}\n\nA copy of the session is kept before the change. Continue?'):
+        summary = '\n'.join(f'{old} → {new}: {count} results' for (old, new), count in moves.most_common(8))
+        if not messagebox.askyesno('Fix results', 'These results change to match your group:\n\n'
+                f'{summary}\n\nA copy of the session is kept first. Continue?'):
             return
         self.stats.archive(DB_FILE.with_name(DB_FILE.stem + '.before-correction.sqlite3'))
         self.stats.correct_history(changes)
         self.rebuild_personal()
         self.render()
-        self.status.set(f'{len(changes)} events corrected in this session.')
+        self.status.set(f'{len(changes)} results fixed in this session.')
 
     def save_preferences(self):
         try:
@@ -694,14 +696,14 @@ class App:
                 self.clock.save(CLOCK_FILE)
                 self.abilities.save()
                 self.save_record()
-                self.status.set('Reading paused. The totals are saved.')
+                self.status.set('Paused. Your results are saved.')
         elif self.ask_before_resuming and self.stats.event_count:
             first, last = (datetime.fromtimestamp(t) for t in (self.stats.first_timestamp, self.stats.last_timestamp))
             damage = sum(row['damage'] for row in self.get_report()['totals'].values())
-            answer = messagebox.askyesnocancel('Previous session',
-                f'There is an unfinished session, from {first:%d %b %H:%M} to {last:%d %b %H:%M}, with '
-                f'{self.stats.event_count} events and {fmt_number(damage)} damage.\n\n'
-                'Yes: continue that session.\nNo: save it to the history and start a new one.')
+            answer = messagebox.askyesnocancel('Continue the last session?',
+                f'The last session was not ended. It goes from {first:%d %b %H:%M} to {last:%d %b %H:%M}, with '
+                f'{fmt_number(damage)} damage.\n\n'
+                'Yes: continue it.\nNo: save it in Sessions and start a new one.')
             if answer is None:
                 return
             if answer:
@@ -716,7 +718,7 @@ class App:
         """Save this session in the history and start another at once."""
         # Check preconditions BEFORE modifying the previous session.
         if not self.region:
-            messagebox.showinfo('Reading area', 'Choose the area of the game window first, in Settings.')
+            self.ask_for_setup()
             return
         if not self.check_ocr():
             return
@@ -724,26 +726,26 @@ class App:
         if not closed:
             return
         if self.start_live(resume=False):
-            self.status.set(f'New session. The previous one was saved as {saved.name}.' if saved else 'New session.')
+            self.status.set('New session. The previous one is in Sessions.' if saved else 'New session.')
         else:
-            self.status.set('The previous session was saved, but the reading did not start. Press Start reading.')
+            self.status.set('The previous session is in Sessions, but the new one did not start. Press Start tracking.')
         self.render()
 
     def end_session(self):
         """Stop reading and save this session in the history. The next start begins another."""
         closed, saved = self.close_session('End session')
         if closed:
-            self.status.set(f'Session ended and saved as {saved.name}.' if saved else 'Session ended. There was nothing to save.')
+            self.status.set('Session ended. You can find it in Sessions.' if saved else 'Session ended. There was nothing to save.')
         self.render()
 
     def close_session(self, title: str) -> tuple[bool, Path | None]:
         """(whether it is closed, its file in the history). On failure the session stays as it was."""
         if not self.stop_worker(wait=True):
-            messagebox.showerror(title, 'The previous reading is still finishing. Try again.')
+            messagebox.showerror(title, 'Still finishing the last lines. Try again in a moment.')
             return False, None
         self.clock.pause(time.time())
         if not self.save_events():
-            messagebox.showerror(title, 'Some events could not be saved yet. The current session was kept; '
+            messagebox.showerror(title, 'Some results could not be saved yet. The session is still open; '
                                  f'try again.\n\n{self.last_error}')
             return False, None
         try:
@@ -752,8 +754,8 @@ class App:
             self.save_metrics()
             saved = archive_and_rotate(self.stats, self.config, DATA, clock=self.clock)
         except Exception as exc:
-            messagebox.showerror(title, f'The session could not be saved in the history. Its data was kept.\n\n{exc}')
-            self.status.set('The session was not saved in the history and is still open.')
+            messagebox.showerror(title, f'The session could not be saved in Sessions. Nothing was lost.\n\n{exc}')
+            self.status.set('The session could not be ended and is still open.')
             return False, None
         self.ask_before_resuming = False
         self.stopped_by = ''
@@ -788,20 +790,20 @@ class App:
         if self.unsaved_events:
             return f'{len(self.unsaved_events)} results not saved', False
         if self.stopped_by:
-            return 'Reading stopped by an error', False
+            return 'Stopped by a problem', False
         if not self.capturing:
-            return 'Paused' if self.session_started() else 'Not reading', False
+            return 'Paused' if self.session_started() else 'Not started', False
         if self.last_drop_at is not None and time.time() - self.last_drop_at < 5:
-            return 'Reading is losing images', False
+            return 'Some lines may be missing', False
         if self.pending_frames >= 3 or self.last_frame_age_ms > 3500:
-            return 'Reading delayed', False
+            return 'Running behind', False
         if self.last_ocr_wall and time.time() - self.last_ocr_wall > 2.5:
-            return 'Data out of date', False
+            return 'Running behind', False
         if self.last_reconcile_state in ('uncertain-no-overlap', 'rebaseline-after-loss', 'uncertain-incremental'):
-            return 'Uncertain count', False
+            return 'Some lines may be missing', False
         if self.last_reconcile_state == 'scrolled-back':
-            return 'Chat scrolled back', False
-        return 'Reading', True
+            return 'The chat is scrolled up', False
+        return 'Tracking', True
 
     def window_states(self) -> dict[str, tuple[str, bool]]:
         """Short state of each window being read, for the side bar."""
@@ -810,17 +812,17 @@ class App:
             health = self.window_health.get(window, {})
             seen = health.get('last_ocr_wall')
             if not self.capturing:
-                states[window] = 'Stopped', False
+                states[window] = 'Off', False
             elif seen is None:
                 states[window] = 'Starting', True
             elif health.get('pending_frames', 0) >= 3 or time.time() - seen > 2.5:
-                states[window] = 'Delayed', False
+                states[window] = 'Behind', False
             elif health.get('last_reconcile_state') in ('uncertain-no-overlap', 'rebaseline-after-loss'):
-                states[window] = 'Uncertain', False
+                states[window] = 'Catching up', False
             elif health.get('last_reconcile_state') == 'scrolled-back':
-                states[window] = 'Scrolled back', False
+                states[window] = 'Scrolled up', False
             else:
-                states[window] = 'Reading', True
+                states[window] = 'Tracking', True
         return states
 
     def view_now(self):
@@ -1028,7 +1030,14 @@ class App:
 
     def on_ui_error(self, exc_type, exc, tb):
         self.note_error('Interface error', exc)
-        self.status.set(f'Something went wrong. It was recorded in data/logs/app.log: {exc}')
+        self.status.set('Something went wrong. If it happens again, save a report in Settings, Help.')
+
+    def ask_for_setup(self):
+        """Nothing can be read before the user shows where the chat is."""
+        self.root.deiconify()
+        self.root.lift()
+        self.main_ui.show_page('setup')
+        self.status.set('First choose the area of your personal window.')
 
     def show_settings(self):
         self.root.deiconify()
@@ -1127,7 +1136,7 @@ class App:
             messagebox.showerror(title, f'The file could not be written. If it is open in another program, '
                                  f'close it and try again.\n\n{exc}')
             return
-        self.status.set(f'CSV exported: {path}')
+        self.status.set(f'Session exported: {path}')
 
     @staticmethod
     def write_csv(path, stats, events, moments, rejected):
@@ -1152,7 +1161,7 @@ class App:
     def export_diagnostic(self):
         """Export in-memory OCR stages only on request, without recording game files."""
         path = filedialog.asksaveasfilename(defaultextension='.json',
-             initialfile='mnm_diagnostic_' + datetime.now().strftime('%Y%m%d_%H%M%S') + '.json',
+             initialfile='mnm_report_' + datetime.now().strftime('%Y%m%d_%H%M%S') + '.json',
              filetypes=[('JSON', '*.json')])
         if not path: return
         self.save_record()
@@ -1173,7 +1182,7 @@ class App:
                    'parser_rejected_samples': list(self.audit_samples),
                    'frames': list(self.raw_debug)}
         Path(path).write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding='utf-8')
-        self.status.set(f'Diagnostic exported: {path}')
+        self.status.set(f'Report saved: {path}')
 
     def clear_party_region(self):
         """Back to a single window with everything."""
@@ -1183,18 +1192,18 @@ class App:
         self.party_region = None
         self.save_preferences()
         self.show_regions()
-        self.status.set('Reading a single window. Press Start reading to continue.')
+        self.status.set('The party window is no longer used. Press Start tracking to continue.')
 
     def show_regions(self):
-        self.main_ui.pages['settings'].refresh()
+        self.main_ui.refresh_regions()
         self.render()
 
     def warn_if_covered(self):
         """The capture reads the screen, so anything on top of a window hides its text."""
         names = [TITLES[w].lower() for w in (self.overlay.covering() if self.overlay else ())]
         if names:
-            self.status.set(f'Warning: the overlay covers the {" and the ".join(names)}. The text under it is not read. '
-                            'Drag the overlay by its bar.')
+            self.status.set(f'The overlay covers the {" and the ".join(names)}, so that text cannot be read. '
+                            'Drag the overlay somewhere else.')
 
     def regions(self) -> dict[str, dict]:
         """Reading areas by window, for capture and for the overlay layout."""
@@ -1202,8 +1211,9 @@ class App:
         return {window: region for window, region in found.items() if region}
 
     def select_region(self, window=COMBINED):
+        self.main_ui.keep_typed()
         if not self.stop_worker(wait=True):
-            messagebox.showerror('Reading area', 'The previous capture is still finishing.')
+            messagebox.showerror('Choose area', 'Still finishing the last lines. Try again in a moment.')
             return
         self.clock.pause(time.time())
         was_hidden = self.overlay is None or self.overlay.hidden
@@ -1218,7 +1228,7 @@ class App:
         canvas = tk.Canvas(win, bg='black', highlightthickness=0, cursor='cross')
         canvas.pack(fill='both', expand=True)
         canvas.create_text(win.winfo_screenwidth() // 2, 80, fill='white', font=ui_theme.font(28),
-                           text=f'Draw a rectangle around the {TITLES[window].lower()}. Esc cancels.')
+                           text=f'Drag a box around the text of the {TITLES[window].lower()}, without its scroll bar. Esc cancels.')
         start = [0, 0]
         box = [None]
         middle = []
@@ -1241,7 +1251,9 @@ class App:
                 middle[:] = [left + width // 2, top + height // 2]
                 self.region_needs_review = False
                 self.show_regions()
-                self.status.set(f'{TITLES[window]}: area of {width} × {height} px saved.')
+                self.status.set(f'{TITLES[window]} saved. Check the text to be sure that all of it is inside.')
+            else:
+                self.status.set('That box is too small. Drag from one corner of the chat to the opposite one.')
             cleanup()
         def cleanup(_=None):
             win.destroy()
@@ -1266,8 +1278,8 @@ class App:
             if exe: pytesseract.pytesseract.tesseract_cmd = exe
             return str(pytesseract.get_tesseract_version())
         except Exception as exc:
-            messagebox.showerror('Tesseract OCR',
-                                 f'Tesseract is not available. Install it and set the path to tesseract.exe.\n\n{exc}')
+            messagebox.showerror('Text reader',
+                                 f'The text reader (Tesseract) was not found. Install the app again, or choose tesseract.exe in Settings, Advanced.\n\n{exc}')
             return None
 
     def clear_metrics(self):
@@ -1294,7 +1306,7 @@ class App:
                 if thread.is_alive() and thread is not threading.current_thread():
                     thread.join(timeout=OCR_TIMEOUT_S + 2)
             if any(t.is_alive() for t in self.workers):
-                self.status.set('The reading is still finishing; wait before starting again.')
+                self.status.set('Still finishing the last lines. Try again in a moment.')
                 return False
             # Consume the last completed OCR scans before archiving.
             while True:
@@ -1352,8 +1364,9 @@ class App:
     def start_live(self, resume=True):
         if self.capturing:
             return True
+        self.main_ui.keep_typed()
         if not self.region:
-            messagebox.showinfo('Reading area', 'Choose the area of the game window first, in Settings.')
+            self.ask_for_setup()
             return False
         if not self.check_ocr():
             return False
@@ -1389,7 +1402,7 @@ class App:
         self.clock.save(CLOCK_FILE)
         self.save_preferences()
         self.show_overlay()
-        self.status.set('Reading. Text that was already on screen does not count.')
+        self.status.set('Tracking. Only what happens from now on counts.')
         self.root.after(400, self.warn_if_covered)  # once the overlay is on screen
         return True
 
@@ -1575,9 +1588,9 @@ class App:
         self.avg_parse_ms += (duration_ms - self.avg_parse_ms) / self.ocr_calls
         if count:
             self.pending_redraw = True
-            self.status.set(f'Reading. {fmt_number(self.stats.event_count)} results in this session.')
+            self.status.set(f'Tracking. {fmt_number(self.stats.event_count)} results in this session.')
         elif quality == 'uncertain-no-overlap':
-            self.status.set('The reading lost continuity. This image does not count, so that no result is repeated.')
+            self.status.set('The chat moved too fast to follow. Some lines may be missing.')
 
     def correct_amount(self, counted: str, better: str):
         """Most readings of a line on screen show another amount."""
@@ -1623,11 +1636,11 @@ class App:
                 self.capturing = False
                 self.stopped_by = item[1]
                 self.clock.pause(time.time())
-                self.status.set('Error: ' + item[1])
+                self.status.set('Tracking stopped because of a problem. Press Start tracking to try again.')
                 log.error('Capture ended: %s', item[1])
             elif kind == 'worker_warning':
                 self.note_error(item[1], item[2])
-                self.status.set(f'Warning: {item[1]}; trying again.')
+                self.status.set(f'{item[1]}. Trying again.')
             elif kind == 'stopped':
                 self.running_windows.discard(item[1])
                 if not self.running_windows:
@@ -1692,10 +1705,10 @@ class App:
 
     def close(self):
         if not self.stop_worker(wait=True):
-            messagebox.showerror('Closing', 'The capture is still finishing; try closing again.')
+            messagebox.showerror('Closing', 'Still finishing the last lines. Try again in a moment.')
             return
-        if not self.save_events() and not messagebox.askyesno('Events not saved',
-                f'{len(self.unsaved_events)} events were not saved and are lost on closing.\n\n'
+        if not self.save_events() and not messagebox.askyesno('Results not saved',
+                f'{len(self.unsaved_events)} results could not be saved and will be lost if you close.\n\n'
                 f'{self.last_error}\n\nClose anyway?'):
             return
         self._closing = True
@@ -1743,7 +1756,7 @@ if __name__ == '__main__':
     try:
         if not lock.acquire():
             root.withdraw()
-            messagebox.showwarning(APP_NAME, 'The app is already open with this data.')
+            messagebox.showwarning(APP_NAME, 'M&M Companion is already open.')
             raise SystemExit(0)
         app = App(root)
     except (OSError, sqlite3.Error, NewerDatabase) as exc:
