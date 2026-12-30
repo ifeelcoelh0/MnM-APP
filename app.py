@@ -826,7 +826,8 @@ class App:
     def view_now(self):
         return time.time()
 
-    def ingest_lines(self, lines: list[str], timestamp: float | None = None, diagnostics=None, window=COMBINED):
+    def ingest_lines(self, lines: list[str], timestamp: float | None = None, diagnostics=None, window=COMBINED,
+                     exact=False):
         parsed_batch = []
         for line in lines:
             try:
@@ -838,7 +839,7 @@ class App:
                 self.audit_samples.append({'line':line, 'reason':'error', 'normalized':''})
                 continue
             events = [replace(e, window=window) for e in decision.events]
-            parsed = [self.mark_atypical(e) for e in events if self.stats.counts(e)]
+            parsed = [e if exact else self.mark_atypical(e) for e in events if self.stats.counts(e)]
             reason = decision.reason if parsed or not events else 'other_window'
             moment = None
             if reason == 'noncombat' and window != PARTY:
@@ -930,6 +931,7 @@ class App:
         values['parser_counts'] = dict(self.audit_counts)
         values['ocr_samples_ms'] = [round(v, 1) for v in self.ocr_samples]
         values['app_version'] = APP_VERSION
+        values['read_by'] = self.read_by_text()
         self.stats.set_info('metrics', values)
 
     def load_metrics(self):
@@ -1067,6 +1069,9 @@ class App:
             self.overlay.show_timers(self.view)
             self.overlay.refresh_style()
 
+    def read_by_text(self) -> dict:
+        return {TITLES[window]: dict(zip(('letters', 'tesseract', 'size'), counts)) for window, counts in self.read_by.items()}
+
     def reader_text(self) -> str:
         """How much each window was read with the letters of the game, since the reading started."""
         parts = [f'{TITLES[window]} {letters} of {letters + tesseract} (size {size:.2f})' if size else
@@ -1152,8 +1157,7 @@ class App:
         if not path: return
         self.save_record()
         payload = {'version': APP_VERSION, 'ocr_strategy': 'letters of the game, then Tesseract',
-                   'read_by': {TITLES[window]: dict(zip(('letters', 'tesseract', 'size'), counts))
-                               for window, counts in self.read_by.items()},
+                   'read_by': self.read_by_text(),
                    'totals': self.get_report(),
                    'metrics': {'screenshots': self.frames, 'ocr_calls': self.ocr_calls,
                    'roi_scans': self.roi_scans, 'full_scans': self.full_scans,
@@ -1541,14 +1545,15 @@ class App:
             new_lines, quality = reconciler.feed_delta(lines, scan.scroll_px)
             self.roi_scans += 1
         else:
-            new_lines, quality = reconciler.feed(lines)
+            new_lines, quality = reconciler.feed(lines, scan.exact)
             self.full_scans += 1
         self.note_health(window, last_reconcile_state=quality)
         if window != PARTY and quality in ('uncertain-no-overlap', 'rebaseline-after-loss'):
             self.timers.on_reading_gap()
         decisions = []
         conflicts = list(reconciler.conflicts)
-        count = self.ingest_lines(new_lines, timestamp=timestamp, diagnostics=decisions, window=window)
+        count = self.ingest_lines(new_lines, timestamp=timestamp, diagnostics=decisions, window=window,
+                                  exact=scan.exact)
         if window != PARTY and quality == 'returned' and new_lines:
             self.timers.on_reading_gap()  # these lines came while another tab was open
         for counted, reading in conflicts:

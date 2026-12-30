@@ -56,12 +56,31 @@ class ReadingWithLetters(unittest.TestCase):
             self.letters.failures = failures
         self.assertFalse(self.letters.usable)
 
+    @BUILT
+    def test_a_similar_hit_in_the_same_place_is_a_new_one(self):
+        amounts = Image.open(Path(__file__).parent / 'fixtures/similar_hits.png').convert('RGB')
+        half = amounts.height // 2
+        before, after = (amounts.crop((0, top, amounts.width, top + half)) for top in (0, half))
+        hit = 'You slash a tundra wolf for {} points of damage.'.format
+        self.assertEqual(self.memory.read(before, self.tesseract), [hit(74), hit(20), hit(46)])
+        self.assertEqual(self.memory.read(after, self.tesseract), [hit(34), hit(26), hit(46)])
+
     def test_without_the_program_tesseract_reads_everything(self):
         self.letters.program = Path('not there')
         for _ in range(3):
             self.memory.rows = []
             self.assertEqual(self.memory.read(IMAGE, self.tesseract), ['from Tesseract'])
         self.assertFalse(self.letters.usable)
+
+
+class ExactReadings(unittest.TestCase):
+    def test_another_amount_is_another_hit(self):
+        hit = 'You slash a tundra wolf for {} points of damage.'.format
+        r = Reconciler(lambda line: ' for ' in line)
+        r.feed([hit(5), hit(74)], exact=True)
+        self.assertEqual(r.feed([hit(74), hit(13)], exact=True)[0], [hit(13)])
+        self.assertEqual(r.feed([hit(13), hit(18)], exact=True)[0], [hit(18)])
+        self.assertEqual((r.conflicts, r.corrections), ([], []))
 
 
 class EndOfAMessageAtTheTop(unittest.TestCase):

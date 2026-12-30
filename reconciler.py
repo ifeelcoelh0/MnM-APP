@@ -165,7 +165,7 @@ def overlap(log, current, least=2):
     return 0
 
 
-def place_in(log, current):
+def place_in(log, current, same=same_line):
     """Where in `log` the view starts, and how many of its lines are there.
 
     Negative when the view starts above the oldest line that is known.
@@ -176,7 +176,7 @@ def place_in(log, current):
     starts = Counter(i - j for j, text in enumerate(current) for i in where.get(normalize(text), ()))
     best = (0, 0)
     for start, _ in sorted(starts.items(), key=lambda s: (-s[1], -s[0]))[:4]:
-        seen = sum(same_line(log[start + j], text) for j, text in enumerate(current) if 0 <= start + j < len(log))
+        seen = sum(same(log[start + j], text) for j, text in enumerate(current) if 0 <= start + j < len(log))
         best = max(best, (seen, start))
     return best[1], best[0]
 
@@ -200,6 +200,8 @@ class Reconciler:
         self._beyond = 0  # images in a row from above the oldest line that is known
         self._scrolled_to = None  # where the view was in the last image, if scrolled back
         self.initialized = False
+        self._exact = False
+        self._same = same_line
         self.uncertain_frames = 0
         self.matched_frames = 0
         self.baselines = 0
@@ -265,6 +267,8 @@ class Reconciler:
            read as garbage. Two *valid but different* events are never paired.
         """
         old, new = self._rows, current
+        if self._same is compatible:
+            return []  # nothing was misread, so another text is another line
         n, m = len(old_ids), len(new_ids)
         if not n or not m:
             return []
@@ -378,16 +382,16 @@ class Reconciler:
         the view could also be the end of the log with new lines below.
         """
         log = [row.text for row in self._above + self._rows]
-        start, seen = place_in(log, current)
+        start, seen = place_in(log, current, self._same)
         end = start + len(current)
         known = current[max(0, -start):]
         if certain and (seen < len(current) or end >= len(log)):
             return False
         if end < len(log) and seen >= 0.7 * len(known) and len({normalize(t) for t in known}) >= 3 and seen >= 3:
-            if not same_line(log[end - 1], current[-1]) and self._consecutive_unclear < 4:
+            if not self._same(log[end - 1], current[-1]) and self._consecutive_unclear < 4:
                 self._consecutive_unclear += 1  # a new line in the place of another, or a bad reading
                 return True
-            if same_line(log[end - 1], current[-1]):
+            if self._same(log[end - 1], current[-1]):
                 self._scrolled_to, self._beyond = start, 0
                 return True
         elif self._scrolled_to is not None and self._scrolled_to <= 0 and (not seen or start < 0) and self._beyond < 12:
@@ -409,12 +413,12 @@ class Reconciler:
             size = next((k for k in range(len(tail), 1, -1) if sorted(tail[-k:]) == sorted(view[:k])), 0)
             size = size or overlap(texts, current)
             if not size:
-                start, seen = place_in(texts, current)
+                start, seen = place_in(texts, current, self._same)
                 if seen >= 3 and seen >= 0.7 * len(current) and start >= 0 and start + len(current) <= len(log):
                     return []  # that tab, scrolled back
                 continue
             rest, now = current[size:], self._above + self._rows
-            if rest and len(rest) <= len(now) and all(same_line(a.text, b) for a, b in zip(now, rest)):
+            if rest and len(rest) <= len(now) and all(self._same(a.text, b) for a, b in zip(now, rest)):
                 # The two parts are the same log, and the view is where they meet.
                 del self._others[number]
                 self._above = (log + self._above)[-KEEP_ROWS:]
@@ -449,17 +453,20 @@ class Reconciler:
                 return None  # too few lines to tell
             for shift in range(1 - len(current), len(old)):
                 pairs = [(old[shift + j], text) for j, text in enumerate(current) if 0 <= shift + j < len(old)]
-                alike = sum(same_line(a, b) for a, b in pairs)
+                alike = sum(self._same(a, b) for a, b in pairs)
                 newest = len(old) - 1 - shift  # it cannot leave the screen from below
                 if alike >= 3 and 2 * alike >= len(pairs) and (
-                        shift >= 0 or newest < len(current) and same_line(old[-1], current[newest])):
+                        shift >= 0 or newest < len(current) and self._same(old[-1], current[newest])):
                     return None
             links = {}
         else:
             links = {j: len(old) - size + j for j in range(size)}
         return self._advance([(i, j) for j, i in links.items()], links, current)
 
-    def feed(self, current: list[str]) -> tuple[list[str], str]:
+    def feed(self, current: list[str], exact=False) -> tuple[list[str], str]:
+        """`exact`: every row was read with the letters of the game, without mistakes."""
+        self._same = compatible if exact and self._exact else same_line
+        self._exact = exact
         self.conflicts, self.corrections = [], []
         current = [x.strip() for x in current if x.strip()]
         if not current:
