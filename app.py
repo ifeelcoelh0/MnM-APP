@@ -27,10 +27,13 @@ from safe_store import InstanceLock, read_json, set_aside, write_json
 from letters import Letters
 from reconciler import Reconciler, join_wrapped
 from recorder import Recorder
+from ocr_engine import Engine
 from ocr_source import OCRReader, OCR_TIMEOUT_S, AUTO_PROFILE, PROFILES, FrameChangeDetector
 from session_history import read_archive
 from session_lifecycle import archive_and_rotate, finish_interrupted_rotation, SessionClock
-from combat_context import AbilityBook, AmountMonitor
+from combat_context import AbilityBook, AmountMonitor, unique_name_match
+from durations import DurationBook
+from game_frames import Frames, spelled
 from moments import MomentReader, is_chatter, resist_table
 import native
 import old_data
@@ -39,8 +42,9 @@ from party_finder import MAX_PARTY, PartyFinder
 from personal import PersonalStats
 import preferences
 from roster import PlayerRoster
+from targets import Targets
 from timers import TimerBoard
-from windows import COMBINED, PARTY, PERSONAL, TITLES, valid_region
+from windows import COMBINED, MEMBERS, PARTY, PERSONAL, TARGET, TITLES, valid_region
 from ui.main_window import MainWindow
 from ui.overlay import LEVELS, Overlay
 from ui.definitions import APP_NAME, APP_VERSION, MODES, OLD_MODES, fmt_number
@@ -61,7 +65,12 @@ MAX_REREADS, REREAD_EVERY_S = 8, 0.5  # of a screen that stopped changing
 # What may be missing before and after a row that is part of a longer message.
 WRAPPED = (('', ' damage.'), ('', ' of damage.'), ('', ' points of damage.'),
            ('', ' Health.'), ('You hit a wolf ', ''), ('You hit a wolf for ', ''))
+HOW_TO_DRAG = {
+    TARGET: 'Select an enemy first. Then drag a box around the game window with its name and health. Esc cancels.',
+    MEMBERS: 'Drag a box around the names and bars of your party, with room for all of them. Esc cancels.'}
 MAX_OCR_FAILURES = 5       # consecutive; one bad scan must not end the session
+TARGET_EVERY_S, MEMBERS_EVERY_S = 0.25, 2.0
+LEFT_PARTY_S = 60  # out of the party list for this long
 MAX_CAPTURE_FAILURES = 20  # about 10 s, e.g. lock screen or resolution change
 log = logging.getLogger('mnm')
 
@@ -89,6 +98,8 @@ def valid_preferences(data) -> dict:
     checks = {
         'region': valid_region(data.get('region')),
         'party_region': valid_region(data.get('party_region')),
+        'target_region': valid_region(data.get('target_region')),
+        'members_region': valid_region(data.get('members_region')),
         'screen': isinstance(data.get('screen'), list) and len(data['screen']) == 2
                   and all(number(v) for v in data['screen']),
         'mode': data.get('mode') in MODES,
@@ -177,7 +188,11 @@ class App:
         self.moment_reader = MomentReader(self.config, self.catalog)
         self.finder = PartyFinder(self.catalog)
         self.suggestions, self._suggested_at = [], None
-        self.timers = TimerBoard(self.config, self.catalog)
+        self.durations = DurationBook(DATA / 'durations.json', self.notices)
+        self.timers = TimerBoard(self.config, self.catalog, self.durations.of)
+        self.targets = Targets()
+        self.members_seen: dict[str, tuple[str, float]] = {}  # in the party list: class, when
+        self.enemies_hit: set[str] = set()  # as the chat writes them
         self.recent_moments = deque(self.stats.moments(), maxlen=2000)
         self.alerts = Alerts(self.prefs, native.Beeper())
         self.unread_lines = deque(maxlen=30)
@@ -209,12 +224,17 @@ class App:
         self.region = self.ui_preferences.get('region')
         self.party_region = self.ui_preferences.get('party_region')
         prior_screen = self.ui_preferences.get('screen')
-        self.region_needs_review = bool((self.region or self.party_region) and prior_screen and prior_screen !=
+        # Windows of the game that are not chat; the user may leave them out.
+        self.frame_regions = {kind: self.ui_preferences[f'{kind}_region'] for kind in (TARGET, MEMBERS)
+                              if self.ui_preferences.get(f'{kind}_region')}
+        self.region_needs_review = bool((self.region or self.party_region or self.frame_regions) and prior_screen and prior_screen !=
             [root.winfo_screenwidth(),root.winfo_screenheight()])
         # Kept on disk until a new region is chosen, so that returning to the
         # original resolution brings the region back.
+        self.parked_frames = {}
         self.parked_region = (self.region, self.party_region, prior_screen) if self.region_needs_review else None
         if self.region_needs_review:
+            self.parked_frames, self.frame_regions = self.frame_regions, {}
             self.region = self.party_region = None  # Do not OCR the wrong UI after a resolution change.
         self.clock = SessionClock.load(CLOCK_FILE, self.notices)
         # Older sessions may not have a clock sidecar. On recovery we must not
@@ -459,7 +479,7 @@ class App:
         self.render()
 
     def suggested_class(self, player: str) -> str:
-        return self.catalog.suggest_class(self.abilities.known.get(player, ()))
+        return self.finder.listed.get(player) or self.catalog.suggest_class(self.abilities.known.get(player, ()))
 
     def import_abilities(self):
         path = filedialog.askopenfilename(title='Import abilities',
@@ -636,10 +656,12 @@ class App:
 
     def save_preferences(self):
         try:
-            region, party_region, screen = (self.parked_region
-                if self.parked_region and not (self.region or self.party_region) else
+            parked = self.parked_region and not (self.region or self.party_region or self.frame_regions)
+            region, party_region, screen = (self.parked_region if parked else
                 (self.region, self.party_region, [self.root.winfo_screenwidth(),self.root.winfo_screenheight()]))
+            frames = self.parked_frames if parked else self.frame_regions
             write_json(UI_FILE, {**self.prefs, 'region':region, 'party_region':party_region, 'screen':screen,
+                **{f'{kind}_region': frames.get(kind) for kind in (TARGET, MEMBERS)},
                 'mode':self.mode.get(), 'tesseract':self.tesseract.get(), 'opacity':self.opacity.get()})
         except (OSError,ValueError,tk.TclError) as exc:
             self.status.set(f'The settings could not be saved: {exc}')
@@ -764,6 +786,10 @@ class App:
         self.recent_moments.clear()
         self.finder.reset()
         self.timers.clear()
+        self.targets.clear()
+        self.enemies_hit.clear()
+        self.members_seen.clear()
+        self.durations.forget_running()
         self.rebuild_personal()
         self.unread_lines.clear()
         self.abilities.begin_session()
@@ -860,6 +886,9 @@ class App:
             for e in parsed:
                 if e.kind == 'damage':
                     self.timers.on_damage(e.target, e.timestamp)
+                    self.enemies_hit.add(e.target)
+                    if e.source == self.config.player_name and e.ability != 'Damage Shield':
+                        self.targets.attack(e.target, e.timestamp)
             self.audit_counts[reason] += 1
             if diagnostics is not None:
                 diagnostics.append({'line': line, 'normalized': decision.normalized,
@@ -898,13 +927,32 @@ class App:
     def follow_moment(self, moment):
         now = time.time()
         mezzes = [t for t in self.timers.active(now) if t.group == 'mez' and (t.remaining(now) or 0) > 2]
-        self.timers.on_moment(moment)
+        self.follow_effect(moment)
         left = self.timers.active(now) if mezzes else []
         ended = moment.kind in ('awaken', 'effect_end')
         broken = next((t for t in mezzes if ended and not any(t is other for other in left)), None)
         self.personal.add_moment(moment, self.is_mez(moment))
         self.alerts.on_moment(moment, self.config.player_name, broken, now)
         self.pending_redraw = True
+
+    def follow_effect(self, m):
+        """Timers, how long effects last, and which enemy is being fought."""
+        mob = self.targets.number_at(m.target, m.timestamp) if m.target else None
+        if m.kind == 'death':
+            current, mob = self.targets.died(m.target)
+            if current and mob is None:
+                self.timers.on_target_death(m.target, m.timestamp)
+        elif m.kind == 'miss' and m.actor == self.config.player_name:
+            self.targets.attack(m.target, m.timestamp)
+        elif m.kind == 'effect_start' and len(m.alternatives) == 1:
+            self.durations.started(m.ability, m.target, m.timestamp)
+        elif m.kind == 'effect_end':
+            self.durations.ended(m.ability, m.target, m.timestamp)
+        self.timers.on_moment(m, mob)
+
+    def reading_gap(self):
+        self.timers.on_reading_gap()
+        self.durations.forget_running()
 
     def save_moments(self):
         if self.unsaved_moments:
@@ -1210,6 +1258,50 @@ class App:
         found = {PERSONAL if self.party_region else COMBINED: self.region, PARTY: self.party_region}
         return {window: region for window, region in found.items() if region}
 
+    def areas(self) -> dict[str, dict]:
+        """Every part of the screen that is read, chat or not."""
+        return {**self.regions(), **self.frame_regions}
+
+    def clear_frame_region(self, kind):
+        if not self.stop_worker(wait=True):
+            return
+        self.clock.pause(time.time())
+        self.frame_regions.pop(kind, None)
+        self.targets.clear()
+        self.members_seen.clear()
+        self.finder.set_listed({})
+        self.save_preferences()
+        self.show_regions()
+        self.status.set(f'{TITLES[kind]} is no longer used. Press Start tracking to continue.')
+
+    def try_frame(self, kind) -> str:
+        """What can be read there now, in words, so the user knows whether the box is right."""
+        engine = Engine(self.tesseract.get().strip().strip('"'), OCR_TIMEOUT_S)
+        try:
+            from mss import mss
+            frames, image = Frames(kind, engine), None
+            with mss() as capture:
+                image = self.grab(capture, self.frame_regions[kind])
+            if kind == TARGET:
+                name = frames.target(image)[0]
+                return f'Target saved. It reads: {spelled(name)}.' if name else (
+                    'Target saved. No enemy is selected there now; select one and choose the area again to check it.')
+            for _ in range(9):
+                found = frames.members(image)
+            return f'Party list saved. It reads: {", ".join(found)}.' if found else (
+                'Party list saved. No names there now; they are read when you are in a party.')
+        except Exception as exc:
+            self.note_error('Area not checked', exc)
+            return f'{TITLES[kind]} saved.'
+        finally:
+            engine.close()
+
+    @staticmethod
+    def grab(capture, region):
+        from PIL import Image
+        shot = capture.grab(region)
+        return Image.frombytes('RGB', shot.size, shot.bgra, 'raw', 'BGRX')
+
     def select_region(self, window=COMBINED):
         self.main_ui.keep_typed()
         if not self.stop_worker(wait=True):
@@ -1228,7 +1320,7 @@ class App:
         canvas = tk.Canvas(win, bg='black', highlightthickness=0, cursor='cross')
         canvas.pack(fill='both', expand=True)
         canvas.create_text(win.winfo_screenwidth() // 2, 80, fill='white', font=ui_theme.font(28),
-                           text=f'Drag a box around the text of the {TITLES[window].lower()}, without its scroll bar. Esc cancels.')
+                           text=HOW_TO_DRAG.get(window) or f'Drag a box around the text of the {TITLES[window].lower()}, without its scroll bar. Esc cancels.')
         start = [0, 0]
         box = [None]
         middle = []
@@ -1242,22 +1334,29 @@ class App:
             left = min(start[0], ev.x) + ox
             top = min(start[1], ev.y) + oy
             width, height = abs(start[0] - ev.x), abs(start[1] - ev.y)
-            if width >= 80 and height >= 40:
+            if width >= 80 and height >= (20 if window in (TARGET, MEMBERS) else 40):
                 region = {'left': left, 'top': top, 'width': width, 'height': height}
-                if window == PARTY:
+                if window in (TARGET, MEMBERS):
+                    self.frame_regions[window] = region
+                elif window == PARTY:
                     self.party_region = region
                 else:
                     self.region = region
                 middle[:] = [left + width // 2, top + height // 2]
                 self.region_needs_review = False
+                self.parked_frames.pop(window, None)
                 self.show_regions()
                 self.status.set(f'{TITLES[window]} saved. Check the text to be sure that all of it is inside.')
             else:
-                self.status.set('That box is too small. Drag from one corner of the chat to the opposite one.')
+                self.status.set('That box is too small. Drag from one corner to the opposite one.')
             cleanup()
         def cleanup(_=None):
             win.destroy()
             self.root.update_idletasks()
+            if middle and window in (TARGET, MEMBERS):
+                self.root.update()
+                time.sleep(0.2)  # until the screen shows the game again
+                self.status.set(self.try_frame(window))
             if middle:  # our windows are out of the way: what is there is the game
                 self.prefs['game_exe'] = native.program_at(*middle) or self.prefs['game_exe']
                 self.save_preferences()
@@ -1375,7 +1474,7 @@ class App:
         self.start_recording()
         self.reconciler.restart() # Do not recount old text on resume.
         self.party_reconciler.restart()
-        self.timers.on_reading_gap()
+        self.reading_gap()
         self.window_health = {}
         self.stop_signal=threading.Event()
         self.capturing=True
@@ -1395,6 +1494,9 @@ class App:
                     args=(self.stop_signal,self.generation,dict(region),frames,window)),
                 threading.Thread(target=self.live_ocr_loop, daemon=True,
                     args=(self.stop_signal,self.generation,self.tesseract.get(),AUTO_PROFILE,frames,False,window))]
+        if self.frame_regions:
+            self.workers.append(threading.Thread(target=self.live_frames_loop, daemon=True, args=(
+                self.stop_signal, self.generation, self.tesseract.get(), {k: dict(r) for k, r in self.frame_regions.items()})))
         for thread in self.workers:
             thread.start()
         if resume:
@@ -1405,6 +1507,58 @@ class App:
         self.status.set('Tracking. Only what happens from now on counts.')
         self.root.after(400, self.warn_if_covered)  # once the overlay is on screen
         return True
+
+    def live_frames_loop(self, stop, generation, exe, regions):
+        """The target and the party list. They are an extra: a failure here never stops the counting."""
+        engine = Engine(exe.strip().strip('"'), OCR_TIMEOUT_S)
+        frames, due, failures = {kind: Frames(kind, engine) for kind in regions}, dict.fromkeys(regions, 0.0), 0
+        try:
+            from mss import mss
+            while not stop.is_set() and failures < MAX_CAPTURE_FAILURES:
+                try:
+                    with mss() as capture:
+                        while not stop.is_set():
+                            for kind, region in regions.items():
+                                if time.monotonic() < due[kind]:
+                                    continue
+                                due[kind] = time.monotonic() + (TARGET_EVERY_S if kind == TARGET else MEMBERS_EVERY_S)
+                                at, image = time.time(), self.grab(capture, region)
+                                found = frames[kind].target(image) if kind == TARGET else frames[kind].members(image)
+                                self.msg_queue.put((kind, found, at, generation))
+                            failures = 0
+                            stop.wait(0.05 if TARGET in regions else 0.25)
+                except Exception as exc:
+                    failures += 1
+                    if failures in (1, MAX_CAPTURE_FAILURES):
+                        self.msg_queue.put(('worker_warning', 'Target or party list not read', exc, generation))
+                    stop.wait(0.5)
+        except Exception as exc:
+            self.msg_queue.put(('worker_warning', 'Target or party list not read', exc, generation))
+        finally:
+            engine.close()
+
+    def follow_target(self, found, at):
+        name, health, scaled = found
+        if name:
+            enemies = {t.target for t in self.timers.active(time.time())} | set(self.personal.taken) | self.enemies_hit
+            name = spelled(name, enemies)
+            if name.casefold() in {n.casefold() for n in (*self.config.members, *self.config.pets)}:
+                name = ''
+        if scaled:
+            self.targets.clear()  # the healths seen so far were measured with a shorter bar
+        self.targets.look(name, health, at)
+
+    def follow_members(self, found: dict[str, str], at: float):
+        """Names in the party list, spelled as the chat does when it already had them."""
+        said = [n for n in {*self.finder.results, *self.finder.slain, *self.config.members} if n]
+        for name, class_name in found.items():
+            name = unique_name_match(name, said) or name
+            before = self.members_seen.get(name, ('', 0))[0]
+            self.members_seen[name] = class_name or before, at
+        listed = {name: class_name for name, (class_name, seen) in self.members_seen.items() if at - seen <= LEFT_PARTY_S}
+        if listed != self.finder.listed:
+            self.finder.set_listed(listed)
+            self.main_ui.pages['group'].refresh()
 
     def live_capture_loop(self, stop, generation, region, frames, window=COMBINED):
         """Capture independently of Tesseract, preserving changed frames in order.
@@ -1562,13 +1716,13 @@ class App:
             self.full_scans += 1
         self.note_health(window, last_reconcile_state=quality)
         if window != PARTY and quality in ('uncertain-no-overlap', 'rebaseline-after-loss'):
-            self.timers.on_reading_gap()
+            self.reading_gap()
         decisions = []
         conflicts = list(reconciler.conflicts)
         count = self.ingest_lines(new_lines, timestamp=timestamp, diagnostics=decisions, window=window,
                                   exact=scan.exact)
         if window != PARTY and quality == 'returned' and new_lines:
-            self.timers.on_reading_gap()  # these lines came while another tab was open
+            self.reading_gap()  # these lines came while another tab was open
         for counted, reading in conflicts:
             self.audit_counts['uncertain_amount'] += 1
             try:
@@ -1663,6 +1817,10 @@ class App:
                         self.note_health(window, last_ocr_wall=time.time())  # nothing new on screen is not stale data
             elif kind == 'scan':
                 self.process_scan_safely(item)
+            elif kind == TARGET:
+                self.follow_target(item[1], item[2])
+            elif kind == MEMBERS:
+                self.follow_members(item[1], item[2])
 
     def refresh_if_due(self):
         # Show accepted combat events promptly; refresh idle diagnostics less often.
@@ -1692,6 +1850,7 @@ class App:
             self._last_clock_save = time.time()  # a locked file is retried in 15 s
             self.clock.save(CLOCK_FILE)
             self.abilities.save()
+            self.durations.save()
             self.save_record()
 
     def save_record(self):
@@ -1724,7 +1883,7 @@ class App:
         self.shortcuts.stop()
         self.clock.pause(time.time())
         for save in (lambda: self.config.save(CONFIG_FILE), lambda: self.clock.save(CLOCK_FILE),
-                     self.abilities.save, self.save_preferences, self.save_record, self.stats.close):
+                     self.abilities.save, self.durations.save, self.save_preferences, self.save_record, self.stats.close):
             try:  # one file that cannot be written must not block the others
                 save()
             except Exception as exc:

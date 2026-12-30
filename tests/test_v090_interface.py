@@ -211,7 +211,7 @@ class Interface(AppCase):
             self.settle()
             shown[level] = [overlay.body.parts.index(p) for p in overlay.body._packed]
             self.assertEqual(overlay.body.visible, level != 'minimized')
-        self.assertEqual(shown, {'minimized': [], 'normal': [0, 1, 2], 'expanded': [0, 1, 2, 3]})
+        self.assertEqual(shown, {'minimized': [], 'normal': [0, 1, 3], 'expanded': [0, 1, 3, 4]})  # the mez is on the enemy itself
         self.assertEqual([row[:4] for row in overlay.body.tables._data if row[0]],
                          [('Your damage', 'Hits', 'Misses', 'Damage'), ('Hit', '1', '1', '50'),
                           ('Resists', '', 'Resisted', '%'), ('Exhaustion', '', '1', '–'),

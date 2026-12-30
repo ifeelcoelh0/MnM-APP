@@ -3,6 +3,7 @@
 Nothing here counts damage or changes the party: every suggestion is a question
 that the user answers with one click. The evidence, from the strongest:
 
+- The game's own list of the party, when the user lets the app read it.
 - "Your party member Grolm has slain a wolf!" proves that Grolm is in the party.
 - Somebody with a name of their own keeps hitting monsters. They are near, and
   probably in the party, but another party can be fighting beside this one.
@@ -55,6 +56,7 @@ class PartyFinder:
         self.abilities = defaultdict(Counter)
         self.enemies = set()
         self.spellings = defaultdict(Counter)  # name in Group -> how the game writes it
+        self.listed = {}  # name in the party list of the game -> class or ''
         self.dismissed = set()
         self.version = 0
 
@@ -87,6 +89,11 @@ class PartyFinder:
             self.slain[found['name']] += 1
             self.version += 1
 
+    def set_listed(self, players: dict[str, str]):
+        if players != self.listed:
+            self.listed = dict(players)
+            self.version += 1
+
     def add_spelling(self, configured: str, read: str):
         self.spellings[configured][read] += 1
         self.version += 1
@@ -96,11 +103,11 @@ class PartyFinder:
         self.version += 1
 
     def class_of(self, name: str) -> str:
-        return self.catalog.suggest_class(self.abilities[name])
+        return self.listed.get(name) or self.catalog.suggest_class(self.abilities[name])
 
     def is_pet(self, name: str) -> bool:
         used = {split_rank(a)[0] for a in self.abilities[name]}
-        if self.slain[name] or self.class_of(name):
+        if name in self.listed or self.slain[name] or self.class_of(name):
             return False
         if any(a.category == 'pet' for ability in used for a in self.catalog.find(ability)):
             return True
@@ -129,13 +136,14 @@ class PartyFinder:
                 found.append(Suggestion('spelling', name, configured, count, capitals or configured in config.pets))
         places = MAX_PARTY - len(config.members)
         seen = []
-        for name in sorted(set(self.results) | set(self.slain),
-                           key=lambda n: (-self.slain[n], -self.results[n], n)):
+        for name in sorted(set(self.results) | set(self.slain) | set(self.listed),
+                           key=lambda n: (n not in self.listed, -self.slain[n], -self.results[n], n)):
             if name in self.enemies or config.resolve_ocr_actor(name) or config.lost_apostrophe(name):
                 continue
             if any(alike(name, other) for other in seen):
                 continue  # a bad reading of somebody already suggested
-            results, certain = self.results[name], self.slain[name] > 0 and self.results[name] + self.slain[name] >= 3
+            results = self.results[name]
+            certain = name in self.listed or self.slain[name] > 0 and results + self.slain[name] >= 3
             close = next((n for n in taken if alike(name, n)), None)
             if close and ('same', name.casefold()) not in self.dismissed:
                 if results < 2:

@@ -1,5 +1,13 @@
 # History of M&M Companion (formerly M&M Party Meter)
 
+## v0.9.0-beta14: The enemy you are fighting
+
+- The overlay shows the enemy you are fighting and your debuffs on it, each with a symbol, its time and a bar. Mezzes on other enemies stay below.
+- **Target and party (optional)** in the guide and in Settings: choose where the game shows your target and your party. The app then knows the enemy you selected, tells apart two with the same name when their health differs, and takes the names and classes of your party from the game. Without these areas everything works as before.
+- When the duration of a debuff is not known, the app learns it from your chat after a few uses.
+- Each class has its own icon in the lists.
+- The guide is always at hand: in the side menu and on the start screen.
+
 ## v0.9.0-beta13: A start screen
 
 - The app opens on a start screen: go on, or install the new version when there is one. Going on never waits for the internet.

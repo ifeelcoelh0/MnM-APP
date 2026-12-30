@@ -13,7 +13,7 @@ from windows import TITLES, covered
 from . import ornaments, theme as t
 from .definitions import MODES, mode_label
 from .view import details
-from .widgets import IconButton, RankRows, TableRows, TimerRows, fit, set_text, wrap_to_width
+from .widgets import EffectRows, IconButton, RankRows, TableRows, fit, set_text, wrap_to_width
 
 WIDTH = 350
 SIZES = {'Small': 0.9, 'Medium': 1.0, 'Large': 1.25}
@@ -120,7 +120,7 @@ class Bar(Window):
 
 
 class Body(Window):
-    """Timers and party; expanded, also the user's damage, misses, resists and healing."""
+    """The enemy being fought, timers and party; expanded, also the user's damage, misses, resists and healing."""
     def __init__(self, overlay, factor):
         super().__init__(overlay.app, 'M&M Overlay details')
         pad = t.px(14 * factor)
@@ -130,14 +130,19 @@ class Body(Window):
         self.gap = t.px(12 * factor)
         self.alert = tk.Label(self, bg=t.NAV, fg=t.WARN, font=t.font(14, True, factor), anchor='w', justify='left',
                               bd=0, padx=0, pady=0, wraplength=inner)
-        self.timers = TimerRows(self, factor, inner)
+        self.target = tk.Frame(self, bg=t.NAV)
+        self.target_font, self.inner = t.font(15, True, factor), inner
+        self.target_name = tk.Label(self.target, bg=t.NAV, fg=t.INK, font=self.target_font, anchor='w', bd=0, padx=0, pady=0)
+        self.target_name.pack(fill='x')
+        self.on_target = EffectRows(self.target, factor, inner)
+        self.timers = EffectRows(self, factor, inner)
         self.party = tk.Frame(self, bg=t.NAV)
         self.metric = tk.Label(self.party, bg=t.NAV, fg=t.MUTED, font=t.font(13, False, factor), anchor='w', bd=0, padx=0)
         self.metric.pack(fill='x', pady=(0, t.px(5 * factor)))
         self.ranking = RankRows(self.party, factor, inner)
         self.ranking.pack(fill='x')
         self.tables = TableRows(self, factor, inner)
-        self.parts = [self.alert, self.timers, self.party, self.tables]
+        self.parts = [self.alert, self.target, self.timers, self.party, self.tables]
         self._packed = []
         self._details_at = None
 
@@ -155,10 +160,16 @@ class Body(Window):
 
     def show_timers(self, view, prefs):
         level = prefs['overlay_level']
-        rows = view.timers[:MAX_TIMERS.get(level, 0)] if prefs['show_timers'] else []
+        room = MAX_TIMERS.get(level, 0) if prefs['show_timers'] else 0
+        here = view.on_target[:room]
+        rows = view.elsewhere[:room - len(here)]
         self.timers.show(rows)
+        set_text(self.target_name, fit(view.target, self.target_font, self.inner))
+        self.on_target.show(here)
+        if bool(here) != bool(self.on_target.winfo_manager()):
+            self.on_target.pack(fill='x', pady=(self.gap // 2, 0)) if here else self.on_target.pack_forget()
         set_text(self.alert, view.alert or self.alert.cget('text'))
-        shown = {self.alert: view.alert, self.timers: rows, self.party: prefs['show_party'] or level == EXPANDED,
+        shown = {self.alert: view.alert, self.target: room and view.target, self.timers: rows, self.party: prefs['show_party'] or level == EXPANDED,
                  self.tables: level == EXPANDED and self.tables._data}
         self.arrange([part for part in self.parts if shown[part] and level != MINIMIZED])
 
@@ -254,7 +265,7 @@ class Overlay:
 
     def covering(self) -> list[str]:
         """Windows being read that are under the overlay."""
-        regions = self.app.regions()
+        regions = self.app.areas()
         return sorted({name for window in (self.bar, self.body) if window is not None and window.visible
                        for name in covered(window.rect(), regions)})
 
