@@ -1,5 +1,12 @@
 # History of M&M Companion (formerly M&M Party Meter)
 
+## v0.9.0-beta11: No more swapped amounts
+
+- When several hits came at once, a new hit could take the amount of a similar one that was in the same place before. The app now reads a few of the known lines again each time the log moves, to be sure that they are the same.
+- Lines read with the letters of the game are exact, so two different amounts are always two hits, and small ones are no longer marked as unusual.
+- Correcting the capitals of a name also corrects it in the results already read.
+- The session file now says how its lines were read.
+
 ## v0.9.0-beta10: Read with the letters of the game
 
 - Lines are read by comparing them with the letters of the game itself, pixel by pixel. A line that this cannot explain in full goes to Tesseract, as before. It needs a black chat background and text that is not very small.

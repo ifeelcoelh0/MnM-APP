@@ -1,3 +1,16 @@
+# Validation of v0.9.0-beta11
+
+One session in the game with beta10 (14 minutes, 2,233 results) still had 61 hits with a doubtful amount, all in the personal window. Drawn again with the hits of each moment appearing together, in windows of 4 to 12 lines:
+
+| 4,246 results | Beta10 | Beta11 |
+| --- | ---: | ---: |
+| Wrong amount | 20 | 0 |
+| Missing | 66 | 54 |
+
+What is still missing is almost all in windows of 4 to 6 lines, where more lines came at once than the window shows. **Beta11 was not tried in the game.**
+
+---
+
 # Validation of v0.9.0-beta10
 
 **Not tried in the game.** Checked on Linux:

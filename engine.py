@@ -678,10 +678,11 @@ class PartyStats:
         same = old.casefold()
         if self.db:
             with self.db:
-                for column in ('owner', 'pet'):
+                for column in ('owner', 'pet', 'source'):
                     self.db.execute(f'UPDATE events SET {column}=? WHERE {column}=? COLLATE NOCASE', (new, old))
         else:
             self._memory = [replace(e, owner=new if e.owner.casefold() == same else e.owner,
+                                    source=new if e.source.casefold() == same else e.source,
                                     pet=new if e.pet.casefold() == same else e.pet) for e in self._memory]
         self.rebuild()
 

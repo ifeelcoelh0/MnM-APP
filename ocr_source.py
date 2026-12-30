@@ -36,6 +36,7 @@ class OCRResult:
     changed_pixels: float = 0.0
     is_delta: bool = False
     scroll_px: int = 0
+    exact: bool = False  # all of it was read with the letters of the game
 
     @property
     def total_ms(self):
@@ -65,6 +66,7 @@ class ScreenRow:
     bottom: int
     readings: list[str]
     confirmed: bool = False
+    exact: bool = False  # the last reading came from the letters of the game
 
 
 class Ink:
@@ -245,6 +247,7 @@ class RowMemory:
             return [text for _, text in recognise(image)]
         self.whole = False
         known = self._known(ink)
+        known = self._checked(image, ink, known)
         now = perf_counter()
         wanted = [i for i, row in enumerate(known) if row is None or not row.confirmed]
         self.new_rows = known.count(None)
@@ -252,12 +255,13 @@ class RowMemory:
             wanted = []
         if wanted and now - self._reviewed > self.REVIEW_S and self.new_rows:
             wanted, self._reviewed = list(range(len(known))), now
-        rows = [ScreenRow(top, bottom, row.readings if row else [], bool(row and row.confirmed))
+        rows = [ScreenRow(top, bottom, row.readings if row else [], bool(row and row.confirmed), bool(row and row.exact))
                 for (top, bottom), row in zip(ink.bands, known)]
         if wanted:
             self._read_at = now
             bands = [ink.bands[i] for i in wanted]
             texts = self._by_letters(image, bands)
+            exact = [text is not None for text in texts]
             rest = [n for n, text in enumerate(texts) if text is None]
             if rest:
                 strip, places = self._strip(image, [bands[n] for n in rest])
@@ -266,8 +270,9 @@ class RowMemory:
                 for middle, text in recognise(strip):
                     n = rest[min(range(len(places)), key=lambda k: abs(places[k] - middle))]
                     texts[n] = f'{texts[n]} {text}'.strip()
-            for i, text in zip(wanted, texts):
+            for i, text, row_exact in zip(wanted, texts, exact):
                 row = rows[i]
+                row.exact = row_exact
                 row.readings = (row.readings + [text])[-self.MAX_READINGS:]
                 row.confirmed = self._confirmed(row.readings)
                 if row.confirmed:  # the most frequent legible reading; the latest wins a tie
@@ -276,6 +281,22 @@ class RowMemory:
         self.rows, self.ink = rows, ink
         self.pending = not all(row.confirmed for row in rows)
         return [row.readings[-1] for row in rows if row.readings[-1]] if wanted else None
+
+    CHECKS = 3
+
+    def _checked(self, image, ink, known) -> list[ScreenRow | None]:
+        """Another amount in the same sentence changes fewer pixels than moving it does, so a wrong
+        scroll can look right. All rows move together: a few read again prove it, or everything is new."""
+        if self.ink is None or ink.lines == self.ink.lines:
+            return known
+        texts = [row.readings[-1] if row and row.exact else '' for row in known]
+        sure = [i for i, text in enumerate(texts) if any(map(str.isdigit, text))]
+        sure = sorted(sure, key=lambda i: (texts.count(texts[i]), -i))[:self.CHECKS]
+        if not sure:
+            return known
+        again = self._by_letters(image, [ink.bands[i] for i in sure])
+        wrong = any(text is not None and text != texts[i] for i, text in zip(sure, again))
+        return [None] * len(known) if wrong else known
 
     def _by_letters(self, image, bands) -> list[str | None]:
         if not self.letters or not self.letters.usable:
@@ -290,7 +311,7 @@ class RowMemory:
                 if value > 0.7 * 255:
                     light.paste(0, (x, 0, x + 1, light.height))
             texts = self.letters.read(light, [(top, bottom, top == 0 or bottom == image.height) for top, bottom in bands])
-            self.letters_ms = (perf_counter() - start) * 1000
+            self.letters_ms += (perf_counter() - start) * 1000
         self.by_tesseract += texts.count(None)
         self.by_letters += len(texts) - texts.count(None)
         return texts
@@ -417,7 +438,8 @@ class OCRReader:
         return OCRResult(lines, capture_ms=capture_ms,
                          check_ms=check_ms, preparation_ms=preparation_ms,
                          tesseract_ms=tesseract_ms, changed_pixels=changed_ratio,
-                         is_delta=is_delta, scroll_px=scroll_px)
+                         is_delta=is_delta, scroll_px=scroll_px,
+                         exact=bool(self.memory and self.memory.rows and all(row.exact for row in self.memory.rows)))
 
 
 def recognize(pil_image, executable: str = '', profile: str = PROFILES[0]) -> tuple[list[str], float]:

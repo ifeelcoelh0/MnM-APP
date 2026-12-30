@@ -1,6 +1,6 @@
 """Shared version, metric names and number formats for every view."""
 APP_NAME = 'M&M Companion'
-APP_VERSION = '0.9.0-beta10'
+APP_VERSION = '0.9.0-beta11'
 MODES = ['DPS 60s', 'HPS 60s', 'Session DPS', 'Session HPS', 'Total damage', 'Total healing', 'Damage taken']
 # Saved by the versions in Portuguese.
 OLD_MODES = dict(zip(['DPS sessão', 'HPS sessão', 'Dano total', 'Cura total', 'Dano recebido'], MODES[2:]))
