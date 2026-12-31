@@ -21,14 +21,15 @@ FONT = ImageFont.truetype(str(places.FONTS / 'CompanionPixel.ttf'), 16)
 
 
 def screen(*bars, size=(900, 400)):
-    """A game screen with (left, top, text, health in %)."""
+    """A game screen with (left, top, text, health in %); health 'far': the dark frame of another zone."""
     image = Image.new('RGB', size, (96, 72, 58))
     d = ImageDraw.Draw(image)
     for left, top, text, health in bars:
         d.rectangle((left - 3, top - 3, left + 163, top + 50), fill=(40, 40, 42))
+        far, health = health == 'far', 100 if health == 'far' else health
         if health:
-            d.rectangle((left, top, left + round(1.6 * health) - 1, top + 29), fill=(150, 18, 18))
-        d.rectangle((left, top + 36, left + 159, top + 46), fill=(20, 20, 220))
+            d.rectangle((left, top, left + round(1.6 * health) - 1, top + 29), fill=(55, 20, 21) if far else (150, 18, 18))
+        d.rectangle((left, top + 36, left + 159, top + 46), fill=(17, 18, 51) if far else (20, 20, 220))
         d.text((left + 4, top + 11), text, font=FONT, fill=(245, 240, 235))
     return image
 
@@ -86,10 +87,10 @@ class GameWindows(unittest.TestCase):
 
     def test_a_party_in_a_row(self):
         """Side by side; low health and a dead player do not take anybody out, an empty place does."""
-        texts = ['GROLM  CLR 12', 'SKELO', 'VANNA WIZ']
+        texts = ['GROLM  CLR 12', 'SKELO SHM 9', 'VANNA WIZ']
         def row(*healths):
             return screen(*((20 + 200 * i, 30, text, health) for i, (text, health) in enumerate(zip(texts, healths)) if health is not None))
-        frames, everybody = Frames(MEMBERS, None), {'Grolm': 'Cleric', 'Skelo': '', 'Vanna': 'Wizard'}
+        frames, everybody = Frames(MEMBERS, None), {'Grolm': 'Cleric', 'Skelo': 'Shaman', 'Vanna': 'Wizard'}
         for i, text in enumerate(texts):
             frames.engine = Reader(text)
             for _ in range(3):
@@ -99,6 +100,17 @@ class GameWindows(unittest.TestCase):
                                   ((100, None, 100), {'Grolm': 'Cleric', 'Vanna': 'Wizard'})):
             self.assertEqual(frames.members(row(*healths)), PartyList(expected), healths)
         self.assertEqual(frames.engine.asked, 0)
+
+    def test_a_member_in_another_zone_and_a_selected_player(self):
+        """Neither has a class; only the member has a dark frame."""
+        frames = Frames(MEMBERS, Reader(''))
+        image = screen((40, 30, 'GROLM  CLR 12', 100), (240, 30, 'SKELO', 'far'), (240, 130, 'VANNA', 100))
+        frames.engine.read = lambda picture, answers=iter(['* GROLM CLR 12', 'VANNA', 'SKELO'] * 9): [(0, next(answers))]
+        for _ in range(3):
+            found = frames.members(image)
+        self.assertEqual(found, PartyList({'Grolm': 'Cleric', 'Skelo': ''}))
+        self.assertEqual(frames.members(screen((40, 30, 'GROLM  CLR 12', 10), (240, 30, 'SKELO', 'far'))), PartyList({'Grolm': 'Cleric', 'Skelo': ''}))
+        self.assertEqual(Frames(MEMBERS, Reader('X')).members(screen((40, 30, 'GROLM  CLR 12', 20))).unread, 1)
 
     def test_names_and_codes(self):
         self.assertEqual(split_player('& SKELO PAL 14'), ('Skelo', 'Paladin'))
@@ -307,6 +319,15 @@ class InTheApp(AppCase):
         self.ui.save_group(PartyConfig('Pedra', ['Aaaaron', 'Bbbbert', 'Ccccil', 'Ddddora', 'Eeeevan'], {}, {}))
         self.assertEqual(self.seen(100, unread=1, Grolm='', Skelo='', Vanna='', Tormund='', Wilhelm=''),
                          ['Grolm', 'Skelo', 'Vanna', 'Tormund', 'Wilhelm'])
+
+    def test_a_selected_player_shows_only_once_it_is_fought(self):
+        now = time.time()
+        for name, shown in (('TORMUND', ''), ('LORD GOR', 'Lord Gor'), ('A BAT', 'a bat')):
+            self.ui.follow_target((name, 100.0, False), now)
+            self.assertEqual(self.ui.targets.current(now)[0], shown)
+        self.say('You hit Tormund for 10 points of damage.', at=now)
+        self.ui.follow_target(('TORMUND', 90.0, False), now)
+        self.assertEqual(self.ui.targets.current(now)[0], 'Tormund')
 
     def test_the_areas_are_optional_and_kept(self):
         area = {'left': 0, 'top': 0, 'width': 300, 'height': 60}

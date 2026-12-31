@@ -1569,7 +1569,9 @@ class App:
         if name:
             enemies = {t.target for t in self.timers.active(time.time())} | set(self.personal.taken) | self.enemies_hit
             name = spelled(name, enemies)
-            if name.casefold() in {n.casefold() for n in (*self.config.members, *self.config.pets)}:
+            friend = name.casefold() in {n.casefold() for n in (*self.config.members, *self.config.pets)}
+            # Another player, or a merchant, has one name and no article. An enemy like that shows once it is fought.
+            if friend or name not in enemies and ' ' not in name:
                 name = ''
         if scaled:
             self.targets.clear()  # the healths seen so far were measured with a shorter bar
