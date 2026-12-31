@@ -60,23 +60,53 @@ class PartyList:
 def red_bars(image: Image.Image, shortest=SHORTEST, thin=False) -> list[Bar]:
     """Solid red bars, from the top and the left; `thin` ones too, like that of a pet."""
     r, g, b = image.convert('RGB').split()
-    others = ImageChops.lighter(g, b).point([min(255, 3 * v) for v in range(256)])
-    red = ImageChops.multiply(ImageChops.subtract(r, others).point([0] + [255] * 255), r.point([0] * 71 + [255] * 185))
-    data, width = red.tobytes(), image.width
+    joined = _bars(_strong(r, g, b, 3, 71), shortest)
+    if thin:
+        return [b for b in joined if b.height >= LOWEST // 2]
+    bars = [b for b in joined if b.height >= LOWEST]
+    tallest = max((b.height for b in bars), default=0)
+    return [b for b in bars if b.height >= 0.7 * tallest]  # the target of the target is smaller
+
+
+def dark_bars(image: Image.Image) -> list[Bar]:
+    """The health of party members in another zone: both bars are dark, without class or level. Walls have
+    such a red too, so it only counts right above a dark blue bar of mana, as wide as that one."""
+    r, g, b = image.convert('RGB').split()
+    red, found = _strong(r, g, b, 1.35, 38), []
+    for mana in _bars(_strong(b, r, g, 1.6, 38), SHORTEST):
+        if mana.height < LOWEST // 2:
+            continue
+        top = max(0, mana.top - 3 * mana.height - 1)
+        above = _bars(red.crop((mana.left, top, mana.right + 1, mana.top)), int(0.8 * mana.width))
+        health = max(above, key=lambda a: a.height, default=None)
+        if health and health.height >= max(LOWEST, mana.height):
+            found.append(Bar(mana.left, top + health.top, mana.right, top + health.bottom))
+    return found
+
+
+def _strong(colour, other, another, times: float, least: int) -> Image.Image:
+    """White where a colour is that many times stronger than the other two."""
+    others = ImageChops.lighter(other, another).point([min(255, int(times * v)) for v in range(256)])
+    return ImageChops.multiply(ImageChops.subtract(colour, others).point([0] + [255] * 255),
+                               colour.point([0] * least + [255] * (256 - least)))
+
+
+def _bars(mask: Image.Image, shortest: int) -> list[Bar]:
+    data, width = mask.tobytes(), mask.width
     found: list[list[int]] = []
     run = re.compile(rb'\xff(?:\x00{0,3}\xff)*')
 
-    def still_red(left, right, top, bottom) -> bool:
+    def goes_on(left, right, top, bottom) -> bool:
         """Rows with letters are; the bar of mana between two bars of health is not."""
         return all(data.count(b'\xff', y * width + left, y * width + right + 1) >= 0.15 * (right - left) for y in range(top, bottom))
 
-    for y in range(image.height):
+    for y in range(mask.height):
         for m in run.finditer(data, y * width, (y + 1) * width):
             left, right = m.start() - y * width, m.end() - 1 - y * width
             if right - left + 1 < shortest:
                 continue
             bar = next((f for f in found if abs(f[0] - left) <= 8 and abs(f[2] - right) <= 8 and y - f[3] <= 22
-                        and still_red(left, right, f[3] + 1, y)), None)
+                        and goes_on(left, right, f[3] + 1, y)), None)
             if bar:
                 bar[0], bar[2], bar[3] = min(bar[0], left), max(bar[2], right), y
             else:
@@ -89,11 +119,7 @@ def red_bars(image: Image.Image, shortest=SHORTEST, thin=False) -> list[Bar]:
             near[0], near[2], near[3] = min(near[0], bar[0]), max(near[2], bar[2]), max(near[3], bar[3])
         else:
             joined.append(bar)
-    if thin:
-        return [Bar(*j) for j in joined if j[3] - j[1] + 1 >= LOWEST // 2]
-    bars = [Bar(*j) for j in joined if j[3] - j[1] + 1 >= LOWEST]
-    tallest = max((b.height for b in bars), default=0)
-    return [b for b in bars if b.height >= 0.7 * tallest]  # the target of the target is smaller
+    return [Bar(*j) for j in joined]
 
 
 def letters_of(image: Image.Image, bar: Bar, width: int) -> tuple[Image.Image, Image.Image] | None:
@@ -227,21 +253,24 @@ class Frames:
 
     def members(self, image) -> PartyList:
         bars, thin = red_bars(image, 4), red_bars(image, 20, thin=True)
+        dark = [b for b in dark_bars(image) if not any(b.beside(o) for o in bars)]
+        bars += dark
         full = [b for b in bars if b.width >= SHORTEST]
         self.width = max([self.width] + [b.width for b in full])
         self.places = [p for p in self.places if not any(b.beside(p) for b in full)] + full
         self.places = self.places[-20:]
         found, unread, pets = {}, 0, {}
         for place in self.places:
-            if any(b.beside(place) for b in bars):
+            bar = next((b for b in bars if b.beside(place)), None)
+            if bar:
                 text = self._text(image, place)
             else:  # no health at all, or no frame there any more: only a name already known counts
                 ink = letters_of(image, place, self.width + 3)
                 text = ink and next((t for t in self.texts if t.player and same_ink(t.ink, ink[1])), None)
                 if not text:
                     continue
-            if text and _ARTICLE.match(text.best):
-                continue  # an enemy: the area also covers the target
+            if text and (_ARTICLE.match(text.best) or bar not in dark and re.fullmatch(r'\W*[A-Za-z]+\W*', text.best)):
+                continue  # not of the party, whose members have a class unless they are far: the area also covers the target
             if text and text.player:
                 found[text.player[0]] = text.player[1] or found.get(text.player[0], '')
                 under = next((b for b in thin if abs(b.left - place.left) <= 6 and b.height <= 0.6 * place.height
@@ -250,6 +279,7 @@ class Frames:
                     pets[text.player[0]] = self._pet(image, text.player[0], under)
             else:
                 unread += 1
+        unread += sum(b.width >= 15 and not any(b.beside(p) for p in self.places) for b in bars)  # first seen almost dead
         return PartyList(found, unread, pets)
 
     def _pet(self, image, owner, bar) -> list[str]:

@@ -1,5 +1,10 @@
 # History of M&M Companion (formerly M&M Party Meter)
 
+## v0.9.0-beta16: Party members in another zone
+
+- Members in another zone, whose frame is dark and shows no class, now join your group and stay in it.
+- A player or merchant you select is no longer shown as an enemy in the overlay, and does not join your group when the area also covers the target.
+
 ## v0.9.0-beta15: Your party fills itself in
 
 - With the **Party list** area chosen, your group follows the party in the game: players are added with their class, and taken out when they leave. Nothing to write or confirm. What you add or remove by hand is respected.
