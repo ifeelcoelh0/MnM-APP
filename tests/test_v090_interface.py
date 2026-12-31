@@ -204,7 +204,9 @@ class Interface(AppCase):
         app.start_timer_by_hand('Mesmerize', 'a bat')
         app.show_overlay()
         overlay = app.overlay
-        self.assertEqual((overlay.bar.dps.cget('text'), overlay.bar.fight.cget('text')), ('0.8', '0:00'))
+        self.assertEqual(overlay.bar.dps.cget('text'), '0.8')
+        minutes, seconds = map(int, overlay.bar.fight.cget('text').split(':'))
+        self.assertLessEqual(60 * minutes + seconds, time.time() - now)  # a slow machine takes some seconds to get here
         shown = {}
         for level in ('minimized', 'normal', 'expanded'):
             app.set_overlay_level(level)
