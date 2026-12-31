@@ -7,7 +7,8 @@ are found by their colour, so the windows can be anywhere, in rows or columns.
 """
 from __future__ import annotations
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 import re
 
 from PIL import Image, ImageChops, ImageOps
@@ -18,6 +19,7 @@ from windows import MEMBERS, TARGET
 SHORTEST = 60  # pixels of a full bar
 LOWEST = 9  # rows
 AGREE = 3  # equal readings before a name of the party is used
+MOST_LOOKS = 30  # then this drawing of a name is given up
 ENLARGED = 4, 3, 5  # readings of one text differ in this, so that a mistake is not repeated
 # As the game writes them. Seen: SPB, INQ, PAL, DRU, SHM, WIZ, CLR. The others are the usual ones.
 CODES = {'SPB': 'Spellblade', 'INQ': 'Inquisitor', 'PAL': 'Paladin', 'DRU': 'Druid', 'SHM': 'Shaman', 'WIZ': 'Wizard',
@@ -48,20 +50,33 @@ class Bar:
         return abs(self.left - other.left) <= 4 and abs(self.top - other.top) <= 4
 
 
-def red_bars(image: Image.Image, shortest=SHORTEST) -> list[Bar]:
-    """Solid red bars, from the top and the left."""
+@dataclass
+class PartyList:
+    names: dict[str, str] = field(default_factory=dict)  # player -> class or ''
+    unread: int = 0  # frames that are there and could not be read yet
+    pets: dict[str, list[str]] = field(default_factory=dict)  # owner -> rough readings of the name of the pet
+
+
+def red_bars(image: Image.Image, shortest=SHORTEST, thin=False) -> list[Bar]:
+    """Solid red bars, from the top and the left; `thin` ones too, like that of a pet."""
     r, g, b = image.convert('RGB').split()
     others = ImageChops.lighter(g, b).point([min(255, 3 * v) for v in range(256)])
     red = ImageChops.multiply(ImageChops.subtract(r, others).point([0] + [255] * 255), r.point([0] * 71 + [255] * 185))
     data, width = red.tobytes(), image.width
     found: list[list[int]] = []
     run = re.compile(rb'\xff(?:\x00{0,3}\xff)*')
+
+    def still_red(left, right, top, bottom) -> bool:
+        """Rows with letters are; the bar of mana between two bars of health is not."""
+        return all(data.count(b'\xff', y * width + left, y * width + right + 1) >= 0.15 * (right - left) for y in range(top, bottom))
+
     for y in range(image.height):
         for m in run.finditer(data, y * width, (y + 1) * width):
             left, right = m.start() - y * width, m.end() - 1 - y * width
             if right - left + 1 < shortest:
                 continue
-            bar = next((f for f in found if abs(f[0] - left) <= 8 and abs(f[2] - right) <= 8 and y - f[3] <= 22), None)
+            bar = next((f for f in found if abs(f[0] - left) <= 8 and abs(f[2] - right) <= 8 and y - f[3] <= 22
+                        and still_red(left, right, f[3] + 1, y)), None)
             if bar:
                 bar[0], bar[2], bar[3] = min(bar[0], left), max(bar[2], right), y
             else:
@@ -74,6 +89,8 @@ def red_bars(image: Image.Image, shortest=SHORTEST) -> list[Bar]:
             near[0], near[2], near[3] = min(near[0], bar[0]), max(near[2], bar[2]), max(near[3], bar[3])
         else:
             joined.append(bar)
+    if thin:
+        return [Bar(*j) for j in joined if j[3] - j[1] + 1 >= LOWEST // 2]
     bars = [Bar(*j) for j in joined if j[3] - j[1] + 1 >= LOWEST]
     tallest = max((b.height for b in bars), default=0)
     return [b for b in bars if b.height >= 0.7 * tallest]  # the target of the target is smaller
@@ -128,6 +145,17 @@ def split_player(text: str) -> tuple[str, str] | None:
     return name.capitalize(), class_of(found['code'])
 
 
+def split_member(text: str) -> tuple[str, str] | None:
+    """The same in the party list, where a narrow frame can leave out the level, or the class too."""
+    player = split_player(text)
+    if player:
+        return player
+    words = re.findall(r"[A-Za-z$?]+", text)
+    class_name = CODES.get(words[-1].upper().replace('$', 'S'), '') if len(words) > 1 else ''
+    words = [w for w in (words[:-1] if class_name else words) if len(w) >= 3]
+    return (words[0].capitalize(), class_name) if len(words) == 1 and words[0].isalpha() else None
+
+
 class Text:
     """One name on the screen and its readings."""
     def __init__(self, ink):
@@ -140,6 +168,20 @@ class Text:
             self.readings[text] += 1
 
     @property
+    def player(self) -> tuple[str, str] | None:
+        """(name, class or '') once enough readings agree; name and class each have their own."""
+        names, classes = Counter(), {}
+        for reading, times in self.readings.items():
+            player = split_member(reading)
+            if player and len(player[0]) >= 3:
+                names[player[0]] += times
+                classes.setdefault(player[0], Counter())[player[1]] += times
+        if not names or names.most_common(1)[0][1] < AGREE:
+            return None
+        name = names.most_common(1)[0][0]
+        return name, max(classes[name].items(), key=lambda kv: (bool(kv[0]), kv[1]))[0]
+
+    @property
     def best(self) -> str:
         return self.readings.most_common(1)[0][0] if self.readings else ''
 
@@ -150,7 +192,9 @@ class Frames:
         self.kind, self.engine = kind, engine
         self.width = 0  # of a full bar: the longest one seen
         self.place: Bar | None = None
+        self.places: list[Bar] = []  # of the party, kept while the health of somebody is low
         self.texts: list[Text] = []
+        self.pets: dict[str, tuple[Image.Image, list[str]]] = {}  # owner -> ink and readings
 
     def _text(self, image, bar) -> Text | None:
         found = letters_of(image, bar, self.width + 3)
@@ -164,7 +208,7 @@ class Frames:
         if self.kind == TARGET:
             while text.looks < len(ENLARGED):
                 text.read(light, self.engine)
-        elif text.looks < 3 * AGREE and max(text.readings.values(), default=0) < AGREE:
+        elif text.looks < MOST_LOOKS and not text.player:
             text.read(light, self.engine)
         return text
 
@@ -181,22 +225,59 @@ class Frames:
         name = re.sub(r"[^A-Za-z' `-]", '', text.best).strip() if text and not split_player(text.best) else ''
         return (name if len(name) >= 3 else ''), 100 * bar.width / self.width, scaled
 
-    def members(self, image) -> dict[str, str]:
-        """{name: class or ''} of the players that were read the same way several times."""
-        bars = [b for b in red_bars(image) if b.width >= SHORTEST]
-        self.width = max([self.width] + [b.width for b in bars])
-        found = {}
-        for bar in bars:
-            text = self._text(image, bar)
-            players = Counter()
-            for reading, times in (text.readings.items() if text else ()):
-                player = split_player(reading)
-                if player and len(player[0]) >= 3:
-                    players[player] += times
-            if players and players.most_common(1)[0][1] >= AGREE:
-                name, class_name = players.most_common(1)[0][0]
-                found[name] = class_name
-        return found
+    def members(self, image) -> PartyList:
+        bars, thin = red_bars(image, 4), red_bars(image, 20, thin=True)
+        full = [b for b in bars if b.width >= SHORTEST]
+        self.width = max([self.width] + [b.width for b in full])
+        self.places = [p for p in self.places if not any(b.beside(p) for b in full)] + full
+        self.places = self.places[-20:]
+        found, unread, pets = {}, 0, {}
+        for place in self.places:
+            if any(b.beside(place) for b in bars):
+                text = self._text(image, place)
+            else:  # no health at all, or no frame there any more: only a name already known counts
+                ink = letters_of(image, place, self.width + 3)
+                text = ink and next((t for t in self.texts if t.player and same_ink(t.ink, ink[1])), None)
+                if not text:
+                    continue
+            if text and _ARTICLE.match(text.best):
+                continue  # an enemy: the area also covers the target
+            if text and text.player:
+                found[text.player[0]] = text.player[1] or found.get(text.player[0], '')
+                under = next((b for b in thin if abs(b.left - place.left) <= 6 and b.height <= 0.6 * place.height
+                              and 0 < b.top - place.bottom <= 1.6 * place.height), None)
+                if under:
+                    pets[text.player[0]] = self._pet(image, text.player[0], under)
+            else:
+                unread += 1
+        return PartyList(found, unread, pets)
+
+    def _pet(self, image, owner, bar) -> list[str]:
+        """The letters are too small to be read well: enough to tell it from the other names in the chat."""
+        light = image.crop((bar.left - 3, bar.top + 1, bar.left + self.width, bar.bottom + 1)).convert('RGB').split()
+        light = ImageChops.darker(light[1], light[2])
+        ink = light.point([255 if v > 110 else 0 for v in range(256)])
+        end = (ink.getbbox() or (0, 0, 0, 0))[2]
+        if end < 8:
+            return []
+        light, ink = (x.crop((0, 0, min(x.width, end + 8), x.height)) for x in (light, ink))
+        before = self.pets.get(owner)
+        if before and same_ink(before[0], ink):
+            return before[1]
+        texts = [' '.join(line for _, line in self.engine.read(prepared(light, times))) for times in (8, 9, 10)]
+        self.pets[owner] = ink, [t for t in texts if t.strip()]
+        return self.pets[owner][1]
+
+
+def drawn(name: str) -> str:
+    """Names that look the same in small capitals become equal: the letters touch, and IR is like M."""
+    return re.sub('rn|ri|ir|in|ni', 'm', name.casefold()).replace('vv', 'w').replace('l', 'i')
+
+
+def likeness(readings: list[str], name: str) -> float:
+    """From 0 to 1, for the rough readings of the name of a pet."""
+    words = [w for r in readings for w in re.findall(r'[a-z]{3,}', r.casefold())]
+    return max((SequenceMatcher(None, w, name.casefold()).ratio() for w in words), default=0.0)
 
 
 def spelled(name: str, known=()) -> str:

@@ -1,5 +1,12 @@
 # History of M&M Companion (formerly M&M Party Meter)
 
+## v0.9.0-beta15: Your party fills itself in
+
+- With the **Party list** area chosen, your group follows the party in the game: players are added with their class, and taken out when they leave. Nothing to write or confirm. What you add or remove by hand is respected.
+- Pets shown under their owner in the party list are added too, once they appear in the chat.
+- Works with the party in a row or in a column, and nobody leaves the group for having low health.
+- Choosing or removing the Target or Party list area no longer pauses the tracking, and Settings shows what is being read there.
+
 ## v0.9.0-beta14: The enemy you are fighting
 
 - The overlay shows the enemy you are fighting and your debuffs on it, each with a symbol, its time and a bar. Mezzes on other enemies stay below.

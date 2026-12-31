@@ -3,7 +3,8 @@
 Nothing here counts damage or changes the party: every suggestion is a question
 that the user answers with one click. The evidence, from the strongest:
 
-- The game's own list of the party, when the user lets the app read it.
+- The game's own list of the party, when the user lets the app read it. The
+  group then follows it without questions (App.follow_members).
 - "Your party member Grolm has slain a wolf!" proves that Grolm is in the party.
 - Somebody with a name of their own keeps hitting monsters. They are near, and
   probably in the party, but another party can be fighting beside this one.
@@ -57,6 +58,7 @@ class PartyFinder:
         self.enemies = set()
         self.spellings = defaultdict(Counter)  # name in Group -> how the game writes it
         self.listed = {}  # name in the party list of the game -> class or ''
+        self.with_pet = frozenset()  # players with a pet in the party list
         self.dismissed = set()
         self.version = 0
 
@@ -89,9 +91,9 @@ class PartyFinder:
             self.slain[found['name']] += 1
             self.version += 1
 
-    def set_listed(self, players: dict[str, str]):
-        if players != self.listed:
-            self.listed = dict(players)
+    def set_listed(self, players: dict[str, str], with_pet=()):
+        if (players, set(with_pet)) != (self.listed, self.with_pet):
+            self.listed, self.with_pet = dict(players), frozenset(with_pet)
             self.version += 1
 
     def add_spelling(self, configured: str, read: str):
@@ -123,6 +125,7 @@ class PartyFinder:
         """The only member of the party who can have this pet, or ''."""
         classes = {self.pet_class(name)} - {''} or self.catalog.pet_classes
         free = [m for m in config.members if config.class_of(m) in classes and m not in config.pets.values()]
+        free = [m for m in free if m in self.with_pet] or free
         return free[0] if len(free) == 1 else ''
 
     def suggestions(self, config) -> list[Suggestion]:
@@ -133,7 +136,7 @@ class PartyFinder:
                 continue
             capitals = name.casefold() == configured.casefold()
             if capitals or not any(r.casefold() == configured.casefold() for r in read):
-                found.append(Suggestion('spelling', name, configured, count, capitals or configured in config.pets))
+                found.append(Suggestion('spelling', name, configured, count, capitals or configured in config.pets or configured in self.listed))
         places = MAX_PARTY - len(config.members)
         seen = []
         for name in sorted(set(self.results) | set(self.slain) | set(self.listed),
