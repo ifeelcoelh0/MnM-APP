@@ -476,7 +476,7 @@ class FrameRows:
     def __init__(self, section, app):
         self.app, self.lines = app, {}
         for kind, name, hint in ((TARGET, 'Target', 'The enemy you selected. Without it, the overlay shows the last one you attacked.'),
-                                 (MEMBERS, 'Party list', 'The names and classes of your party, so you do not have to write them.')):
+                                 (MEMBERS, 'Party list', 'Fills your group by itself, and follows who joins and who leaves.')):
             line = section.row(name, hint)
             button(line, 'Choose area', lambda k=kind: app.select_region(k)).pack(side='right')
             remove = button(line, 'Remove', lambda k=kind: app.clear_frame_region(k))
@@ -487,9 +487,16 @@ class FrameRows:
     def refresh(self):
         for kind, (state, remove) in self.lines.items():
             ready, moved = kind in self.app.frame_regions, kind in self.app.parked_frames
-            set_text(state, 'Ready' if ready else 'The screen changed: choose it again' if moved else 'Not chosen',
+            set_text(state, self.reads(kind) or 'Ready' if ready else 'The screen changed: choose it again' if moved else 'Not chosen',
                      fg=t.ACCENT if ready else t.WARN if moved else t.MUTED)
             remove.pack(side='right', padx=(0, t.px(8))) if ready else remove.pack_forget()
+
+
+    def reads(self, kind) -> str:
+        if kind == MEMBERS:
+            names = len(self.app.finder.listed)
+            return f'Reads {names} player{"s" * (names != 1)}' if names else ''
+        return f'Reads {self.app.target_read}' if self.app.capturing and self.app.target_read else ''
 
 
 class SetupPage(Page):
@@ -517,6 +524,9 @@ class SetupPage(Page):
                                    'window or borderless window, not in full screen.'), 'Start tracking', self.start, primary=True)
         self.go.pack(side='right')
         self.refresh()
+
+    def update_view(self, _view):
+        self.frames.refresh()
 
     def opened(self):
         self.refresh()
@@ -691,7 +701,8 @@ class GroupPage(Page):
         if self.pet_owner.get() not in config.members:
             self.pet_owner.set(config.player_name)
         guesses = {p: app.suggested_class(p) for p in config.players if not config.class_of(p)}
-        state = config.to_dict(), guesses
+        listed = MEMBERS in app.frame_regions
+        state = config.to_dict(), guesses, listed, app.members_state
         if state == self._drawn:
             return
         self._drawn = state
@@ -704,7 +715,12 @@ class GroupPage(Page):
         self.my_pet.configure(height=1)  # an empty frame keeps its last height
         if self.wants_pet(config.player_name):
             self._pet_field(self.my_pet, config.player_name).pack(anchor='w', pady=(t.px(10), 0))
-        if not config.players:
+        if listed:
+            names, unread = app.members_state
+            text = 'Filled from the party list of the game while tracking.'
+            text += f' {names} read' + (f', {unread} not read yet.' if unread else '.') if names or unread else ''
+            label(self.members, text, 13, color=t.WARN if unread else t.MUTED).grid(row=6, columnspan=4, sticky='w', pady=(t.px(8), 0))
+        elif not config.players:
             label(self.members, 'Only you so far. Add the players of your party to compare damage.', color=t.MUTED).grid(sticky='w')
         for i, player in enumerate(config.players):
             label(self.members, player, 14, True).grid(row=i, column=0, sticky='w', padx=(0, t.px(20)), pady=t.px(3))
@@ -1009,6 +1025,7 @@ class SettingsPage(Page):
         set_text(self.base_text, f'{len(mine)} for {app.my_class.get()}, {total} in total' if mine and app.my_class.get() else f'{total} in total')
 
     def update_view(self, _view):
+        self.frames.refresh()
         if self.advanced.winfo_manager() and self.app.prefs['technical']:
             set_text(self.details, self.app.diagnostic_text())
 

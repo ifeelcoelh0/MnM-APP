@@ -8,7 +8,7 @@ from PIL import Image, ImageDraw, ImageFont
 from catalog import CLASSES, Catalog
 from durations import DurationBook
 from engine import PartyConfig
-from game_frames import CODES, Frames, class_of, red_bars, spelled, split_player
+from game_frames import CODES, Frames, PartyList, class_of, drawn, likeness, red_bars, spelled, split_player
 from moments import MomentReader
 import places
 from targets import Targets
@@ -66,7 +66,39 @@ class GameWindows(unittest.TestCase):
     def test_party_names_need_equal_readings(self):
         frames = Frames(MEMBERS, Reader('GR0LM CLR 12', 'GROLM CLR 12', 'GRDLM CLR 12', 'GROLM CLR 12', 'GROLM CLR 12'))
         image = screen((40, 30, 'GROLM  CLR 12', 100))
-        self.assertEqual([frames.members(image) for _ in range(5)], [{}] * 4 + [{'Grolm': 'Cleric'}])
+        self.assertEqual([frames.members(image) for _ in range(5)],
+                         [PartyList({}, 1)] * 4 + [PartyList({'Grolm': 'Cleric'})])
+
+    def test_an_enemy_in_the_area_does_not_join(self):
+        frames = Frames(MEMBERS, Reader('A WERERAT'))
+        self.assertEqual([frames.members(screen((40, 30, 'A WERERAT', 100))) for _ in range(4)][-1], PartyList())
+
+    def test_the_pet_is_under_its_owner(self):
+        image = screen((40, 30, 'GROLM  CLR 12', 100), (240, 30, 'SKELO WIZ 9', 100))
+        ImageDraw.Draw(image).rectangle((240, 81, 399, 92), fill=(150, 18, 18))
+        ImageDraw.Draw(image).text((242, 80), 'BRAMBLE', font=FONT, fill=(245, 240, 235))
+        frames = Frames(MEMBERS, Reader('GROLM CLR 12', 'SKELO WIZ 9', 'GROLM CLR 12', 'SKELO WIZ 9', 'GROLM CLR 12', 'SKELO WIZ 9', 'BRAMBIE'))
+        for _ in range(4):
+            found = frames.members(image)
+        self.assertEqual(found, PartyList({'Grolm': 'Cleric', 'Skelo': 'Wizard'}, 0, {'Skelo': ['BRAMBIE'] * 3}))
+        self.assertGreater(likeness(['BRAMBIE'], 'Bramble'), 0.7)
+        self.assertEqual(drawn('Virs'), drawn('Vms'))
+
+    def test_a_party_in_a_row(self):
+        """Side by side; low health and a dead player do not take anybody out, an empty place does."""
+        texts = ['GROLM  CLR 12', 'SKELO', 'VANNA WIZ']
+        def row(*healths):
+            return screen(*((20 + 200 * i, 30, text, health) for i, (text, health) in enumerate(zip(texts, healths)) if health is not None))
+        frames, everybody = Frames(MEMBERS, None), {'Grolm': 'Cleric', 'Skelo': '', 'Vanna': 'Wizard'}
+        for i, text in enumerate(texts):
+            frames.engine = Reader(text)
+            for _ in range(3):
+                frames.members(row(*(100 if j == i else None for j in range(3))))
+        frames.engine = Reader('NOT ASKED AGAIN 9')
+        for healths, expected in (((100, 100, 100), everybody), ((100, 20, 100), everybody), ((100, 0, 60), everybody),
+                                  ((100, None, 100), {'Grolm': 'Cleric', 'Vanna': 'Wizard'})):
+            self.assertEqual(frames.members(row(*healths)), PartyList(expected), healths)
+        self.assertEqual(frames.engine.asked, 0)
 
     def test_names_and_codes(self):
         self.assertEqual(split_player('& SKELO PAL 14'), ('Skelo', 'Paladin'))
@@ -217,17 +249,64 @@ class InTheApp(AppCase):
     def test_the_target_window_and_the_party_list(self):
         now = time.time()
         for item in ((TARGET, ('A BAT', 100.0, False), now, self.ui.generation),
-                     (MEMBERS, {'Grolm': 'Cleric', 'Skelo': 'Wizard'}, now, self.ui.generation)):
+                     (MEMBERS, PartyList({'Grolm': 'Cleric', 'Skelo': 'Wizard'}), now, self.ui.generation)):
             self.ui.msg_queue.put(item)
         self.ui.drain_messages()
         self.ui.look_for_party()
         self.assertEqual(self.say().target, 'a bat')
-        self.assertEqual([(s.kind, s.name, s.other, s.certain) for s in self.ui.suggestions], [('player', 'Skelo', 'Wizard', True)])
-        self.assertEqual(self.ui.suggested_class('Grolm'), 'Cleric')
-        self.ui.answer_suggestion(self.ui.suggestions[0], True)
+        self.assertEqual(self.ui.suggestions, [])  # nothing to ask: the game says so
         self.assertEqual((self.ui.config.players, self.ui.config.class_of('Skelo')), (['Grolm', 'Skelo'], 'Wizard'))
         self.ui.follow_target(('GROLM', 100.0, False), now + 1)  # a friend
         self.assertEqual(self.ui.targets.current(now + 1)[0], '')
+
+    def seen(self, at, unread=0, pets=None, **names):
+        self.ui.follow_members(PartyList(names, unread, pets or {}), at)
+        return self.ui.config.players
+
+    def test_the_group_follows_the_party_list(self):
+        ui = self.ui
+        ui.save_group(PartyConfig('Pedra', ['Oldone'], {'Bramble': 'Oldone'}, {}))
+        self.assertEqual(self.seen(100, Pedra='Spellblade', Grolm='Cleric', Skelo='Wizard'), ['Oldone', 'Grolm', 'Skelo'])
+        self.assertEqual((ui.config.class_of('Pedra'), ui.config.class_of('Grolm')), ('Spellblade', 'Cleric'))
+        self.seen(105, unread=1, Grolm='Cleric')  # the ones missing can be the one not read
+        self.assertEqual(self.seen(111, Grolm='Cleric', Skelo='Wizard'), ['Oldone', 'Grolm', 'Skelo'])
+        self.assertEqual(self.seen(121, Grolm='Cleric', Skelo='Wizard'), ['Grolm', 'Skelo'])
+        self.assertEqual(ui.config.pets, {})
+        self.assertEqual(self.seen(130), ['Grolm', 'Skelo'])  # a loading screen
+        self.seen(200, Grolm='Cleric', Oldone='Druid')  # a swap
+        self.assertEqual(self.seen(210, Grolm='Cleric', Oldone='Druid'), ['Grolm', 'Oldone'])
+        self.assertEqual(ui.config.pets, {'Bramble': 'Oldone'})
+
+    def test_what_the_user_does_by_hand_wins(self):
+        ui = self.ui
+        ui.save_group(PartyConfig('Pedra', [], {}, {}))
+        self.seen(100, Grolm='Cleric', Skelo='Wizard')
+        ui.remove_party_player('Skelo')
+        ui.player_choice.set('Vanna')
+        ui.add_party_player()
+        self.seen(110, Grolm='Cleric', Skelo='Wizard')
+        self.assertEqual(self.seen(130, Grolm='Cleric', Skelo='Wizard'), ['Grolm', 'Vanna'])
+        self.seen(140, Grolm='Cleric')
+        self.assertEqual(self.seen(150, Grolm='Cleric', Skelo='Wizard'), ['Grolm', 'Vanna', 'Skelo'])  # left and came back
+
+    def test_the_chat_corrects_the_spelling_and_names_the_pets(self):
+        ui = self.ui
+        ui.save_group(PartyConfig('Pedra', [], {}, {}))
+        self.assertEqual(self.seen(100, Vms='Elementalist', Skelo='Wizard'), ['Vms', 'Skelo'])  # VIRS, as it looks
+        ui.ingest_lines(['Virs slashes a bat for 10 points of damage.', 'Virs slashes a bat for 12 points of damage.',
+                         'Dorndrak crushes a bat for 20 points of damage.', 'Dorndrak crushes a bat for 21 points of damage.'], 101)
+        for at in (103, 105):
+            self.seen(at, pets={'Vms': ['"RORNORAK ai', 'aoe Ee']}, Vms='Elementalist', Skelo='Wizard')
+        self.assertEqual((ui.config.players, ui.config.pets), (['Virs', 'Skelo'], {'Dorndrak': 'Virs'}))
+        self.assertEqual({p: r['damage'] for p, r in ui.get_report()['totals'].items() if r['damage']}, {'Virs': 63})
+        ui.main_ui.pages['group'].remove_pet('Dorndrak')
+        self.seen(107, pets={'Vms': ['"RORNORAK ai']}, Vms='Elementalist', Skelo='Wizard')
+        self.assertEqual(ui.config.pets, {})
+
+    def test_a_full_new_party_takes_the_places_of_the_old_one(self):
+        self.ui.save_group(PartyConfig('Pedra', ['Aaaaron', 'Bbbbert', 'Ccccil', 'Ddddora', 'Eeeevan'], {}, {}))
+        self.assertEqual(self.seen(100, unread=1, Grolm='', Skelo='', Vanna='', Tormund='', Wilhelm=''),
+                         ['Grolm', 'Skelo', 'Vanna', 'Tormund', 'Wilhelm'])
 
     def test_the_areas_are_optional_and_kept(self):
         area = {'left': 0, 'top': 0, 'width': 300, 'height': 60}

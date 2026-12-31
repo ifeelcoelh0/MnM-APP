@@ -33,12 +33,12 @@ from session_history import read_archive
 from session_lifecycle import archive_and_rotate, finish_interrupted_rotation, SessionClock
 from combat_context import AbilityBook, AmountMonitor, unique_name_match
 from durations import DurationBook
-from game_frames import Frames, spelled
+from game_frames import Frames, PartyList, drawn, likeness, spelled
 from moments import MomentReader, is_chatter, resist_table
 import native
 import old_data
 import places
-from party_finder import MAX_PARTY, PartyFinder
+from party_finder import MAX_PARTY, PartyFinder, Suggestion
 from personal import PersonalStats
 import preferences
 from roster import PlayerRoster
@@ -70,7 +70,8 @@ HOW_TO_DRAG = {
     MEMBERS: 'Drag a box around the names and bars of your party, with room for all of them. Esc cancels.'}
 MAX_OCR_FAILURES = 5       # consecutive; one bad scan must not end the session
 TARGET_EVERY_S, MEMBERS_EVERY_S = 0.25, 2.0
-LEFT_PARTY_S = 60  # out of the party list for this long
+LEFT_PARTY_S = 10  # out of the party list for this long
+PET_LIKENESS = 0.5  # between its tiny letters and a name in the chat
 MAX_CAPTURE_FAILURES = 20  # about 10 s, e.g. lock screen or resolution change
 log = logging.getLogger('mnm')
 
@@ -191,7 +192,13 @@ class App:
         self.durations = DurationBook(DATA / 'durations.json', self.notices)
         self.timers = TimerBoard(self.config, self.catalog, self.durations.of)
         self.targets = Targets()
-        self.members_seen: dict[str, tuple[str, float]] = {}  # in the party list: class, when
+        self.target_read = ''
+        self.members_state = 0, 0  # names read in the party list, and frames not read yet
+        self.absent: dict[str, float] = {}  # players out of the party list, since when
+        self.kept_out: set[str] = set()  # removed by the user while still in the list
+        self.added_by_hand: set[str] = set()
+        self.pets_filled: set[str] = set()
+        self.pets_away: dict[str, dict[str, str]] = {}  # of players who left, in case they return
         self.enemies_hit: set[str] = set()  # as the chat writes them
         self.recent_moments = deque(self.stats.moments(), maxlen=2000)
         self.alerts = Alerts(self.prefs, native.Beeper())
@@ -379,11 +386,17 @@ class App:
             messagebox.showwarning('Party', 'At most 6 characters, including yours.')
             return
         members.append(name)
+        self.added_by_hand.add(name)
+        self.kept_out.discard(name.casefold())
         self.other.set(', '.join(members))
         self.player_choice.set('')
         self.apply_config()
 
     def remove_party_player(self, name: str):
+        self.added_by_hand.discard(name)
+        if name in self.finder.listed:
+            self.kept_out.add(name.casefold())
+            self.finder.dismiss(Suggestion('player', name))
         members = [n.strip() for n in self.other.get().split(',') if n.strip()]
         self.other.set(', '.join(n for n in members if n.casefold() != name.casefold()))
         pets = {pet: owner for pet, owner in self.config.pets.items() if owner.casefold() != name.casefold()}
@@ -553,6 +566,7 @@ class App:
             self.change_group([s.other], aliases={**config.aliases, s.name: s.other})
         elif s.kind == 'player' and len(config.members) < MAX_PARTY:
             classes = {s.name: s.other, **config.classes} if s.other else config.classes
+            self.added_by_hand.add(s.name)
             self.change_group([s.name], players=[*config.players, s.name], classes=classes)
         elif s.kind == 'pet' and owner in config.members:
             found = self.finder.pet_class(s.name)
@@ -788,7 +802,7 @@ class App:
         self.timers.clear()
         self.targets.clear()
         self.enemies_hit.clear()
-        self.members_seen.clear()
+        self.absent.clear()
         self.durations.forget_running()
         self.rebuild_personal()
         self.unread_lines.clear()
@@ -1263,16 +1277,20 @@ class App:
         return {**self.regions(), **self.frame_regions}
 
     def clear_frame_region(self, kind):
+        go_on = self.capturing
         if not self.stop_worker(wait=True):
             return
         self.clock.pause(time.time())
         self.frame_regions.pop(kind, None)
         self.targets.clear()
-        self.members_seen.clear()
+        self.absent.clear()
+        self.members_state = 0, 0
         self.finder.set_listed({})
         self.save_preferences()
         self.show_regions()
-        self.status.set(f'{TITLES[kind]} is no longer used. Press Start tracking to continue.')
+        if go_on:
+            self.start_live()
+        self.status.set(f'{TITLES[kind]} is no longer used.')
 
     def try_frame(self, kind) -> str:
         """What can be read there now, in words, so the user knows whether the box is right."""
@@ -1287,9 +1305,13 @@ class App:
                 return f'Target saved. It reads: {spelled(name)}.' if name else (
                     'Target saved. No enemy is selected there now; select one and choose the area again to check it.')
             for _ in range(9):
-                found = frames.members(image)
-            return f'Party list saved. It reads: {", ".join(found)}.' if found else (
-                'Party list saved. No names there now; they are read when you are in a party.')
+                party = frames.members(image)
+            self.follow_members(party, time.time())
+            found, unread = self.finder.listed if party.names else {}, party.unread
+            missing = f' {unread} more could not be read.' if unread else ''
+            return f'Party list saved. It reads: {", ".join(found)}.{missing}' if found else (
+                'Party list saved, but the names could not be read.' if unread else
+                'Party list saved. No party there now; your group is filled when you are in one.')
         except Exception as exc:
             self.note_error('Area not checked', exc)
             return f'{TITLES[kind]} saved.'
@@ -1304,6 +1326,7 @@ class App:
 
     def select_region(self, window=COMBINED):
         self.main_ui.keep_typed()
+        go_on = self.capturing and window in (TARGET, MEMBERS)
         if not self.stop_worker(wait=True):
             messagebox.showerror('Choose area', 'Still finishing the last lines. Try again in a moment.')
             return
@@ -1364,6 +1387,10 @@ class App:
                 self.overlay.set_hidden(False)
             self.root.deiconify()
             self.root.lift()
+            if go_on:  # these areas change nothing in what is counted
+                read = self.status.get()
+                if self.start_live() and middle:
+                    self.status.set(read)
         canvas.bind('<ButtonPress-1>', press)
         canvas.bind('<B1-Motion>', move)
         canvas.bind('<ButtonRelease-1>', release)
@@ -1546,19 +1573,94 @@ class App:
                 name = ''
         if scaled:
             self.targets.clear()  # the healths seen so far were measured with a shorter bar
+        self.target_read = name
         self.targets.look(name, health, at)
 
-    def follow_members(self, found: dict[str, str], at: float):
-        """Names in the party list, spelled as the chat does when it already had them."""
-        said = [n for n in {*self.finder.results, *self.finder.slain, *self.config.members} if n]
-        for name, class_name in found.items():
-            name = unique_name_match(name, said) or name
-            before = self.members_seen.get(name, ('', 0))[0]
-            self.members_seen[name] = class_name or before, at
-        listed = {name: class_name for name, (class_name, seen) in self.members_seen.items() if at - seen <= LEFT_PARTY_S}
-        if listed != self.finder.listed:
-            self.finder.set_listed(listed)
+    def name_in_chat(self, name: str) -> str:
+        """The chat writes names exactly; in the party list some letters touch each other."""
+        if self.finder.spellings.get(name, {}).get(name) or self.finder.results[name]:
+            return name
+        heard = {n for n, times in self.finder.results.items() if times >= 2} | set(self.finder.slain) | set(self.config.members)
+        for known in (heard, set(self.roster.names)):
+            same = [n for n in known if n != name and drawn(n) == drawn(name)]
+            if len(same) == 1:
+                return same[0]
+        return unique_name_match(name, [n for n in heard if n != name]) or name
+
+    def follow_members(self, seen: PartyList, at: float):
+        """The group follows the party list of the game: who joins, who leaves and who is swapped."""
+        names, spelling, unread = {}, {}, seen.unread
+        for read, class_name in seen.names.items():
+            name = self.config.resolve(read) or read
+            better = self.name_in_chat(name)
+            if better != name and name in self.config.players and better not in self.config.members:
+                self.correct_spelling(name, better)
+                self.offer_recovery([better], ask=False)
+            spelling[read] = better
+            names[better] = class_name or self.finder.listed.get(better, '')
+        if (len(names), unread) != self.members_state:
+            self.members_state = len(names), unread
             self.main_ui.pages['group'].refresh()
+        if not names:
+            self.absent.clear()  # another program in front, a loading screen, or no party: nothing to go by
+            return
+        self.kept_out &= {n.casefold() for n in names}
+        self.added_by_hand -= set(names)  # from now on the list decides
+        if unread:
+            self.absent.clear()  # the one missing can be the one not read
+        else:
+            self.absent = {p: self.absent.get(p, at) for p in self.config.players if p not in names}
+        pets = {spelling[owner]: readings for owner, readings in seen.pets.items()}
+        self.finder.set_listed(names, pets)
+        self.fill_group(names, at)
+        self.fill_pets(pets)
+
+    def fill_pets(self, pets: dict[str, list[str]]):
+        """A pet under its owner in the party list is the name in the chat that looks most like it."""
+        config, finder = self.config, self.finder
+        for owner, readings in pets.items():
+            if owner not in config.members or any(likeness(readings, p) >= PET_LIKENESS for p, o in config.pets.items() if o == owner):
+                continue
+            likely = sorted(((likeness(readings, n), n) for n, times in finder.results.items() if times >= 2 and n not in finder.listed
+                             and not finder.slain[n] and not config.resolve(n) and n not in self.pets_filled), reverse=True)
+            if likely and likely[0][0] >= PET_LIKENESS and (len(likely) == 1 or likely[0][0] - likely[1][0] >= 0.15):
+                pet = likely[0][1]
+                self.pets_filled.add(pet)  # once: removing it by hand is respected
+                self.change_group([pet], pets={**config.pets, pet: owner})
+                return  # the others with the new group, next time
+
+    def fill_group(self, names: dict[str, str], at: float):
+        config = self.config
+        if config.player_name in (PLACEHOLDER, OLD_PLACEHOLDER):
+            return  # one of the names is the user's, and it is not known which
+        known = {n.casefold() for n in (*config.members, *config.pets)} | self.kept_out
+        joined = [n for n in names if n.casefold() not in known]
+        gone = {p for p, since in self.absent.items() if at - since >= LEFT_PARTY_S and p not in self.added_by_hand}
+        players = [p for p in config.players if p not in gone]
+        for p in [p for p in players if p not in names]:  # a full party: the places are of those in the list
+            if joined and len(players) + 1 + len(joined) > MAX_PARTY:
+                players.remove(p)
+        joined = joined[:MAX_PARTY - 1 - len(players)]
+        gone = [p for p in config.players if p not in players]
+        classes = {**{n: c for n, c in names.items() if c and (n in joined or n in config.members)}, **config.classes}
+        if not joined and not gone and classes == config.classes:
+            return
+        pets = dict(config.pets)
+        for p in gone:
+            self.pets_away[p] = {pet: owner for pet, owner in pets.items() if owner == p}
+            pets = {pet: owner for pet, owner in pets.items() if owner != p}
+        for p in joined:
+            pets.update({pet: owner for pet, owner in self.pets_away.pop(p, {}).items() if pet not in pets})
+        changed = dict(players=[*players, *joined], pets=pets, classes=classes)
+        if joined:
+            self.change_group(joined, **changed)
+        else:
+            self.save_group(PartyConfig.from_dict({**config.to_dict(), **changed}))
+            self.refresh_party_list()
+            self.render()
+        changes = [f'{", ".join(who)} {what}' for who, what in ((joined, 'joined'), (gone, 'left')) if who]
+        if changes:
+            self.status.set(f'Party: {"; ".join(changes)}.')
 
     def live_capture_loop(self, stop, generation, region, frames, window=COMBINED):
         """Capture independently of Tesseract, preserving changed frames in order.
