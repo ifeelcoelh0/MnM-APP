@@ -13,7 +13,7 @@ IMAGE = Image.open(Path(__file__).parent / 'fixtures/game_letters.png').convert(
 LINES = ["Grolm's Holy Strike hits a tundra wolf for 157 points of Holy Damage.",
          'You slash a tundra wolf for 8,319 points of damage.',
          'a tundra wolf hits YOU for 60 points of damage.',
-         "Skelo's Rot Soul IV hits a tundra wolf for 474 points of Disease Damage.",
+         'Rot Soul IV hits a tundra wolf for 474 points of Disease Damage.',
          'Dawnmere heals Pedra for 208 Health.']
 BUILT = unittest.skipUnless(find_program() or os.environ.get('CI'), 'Needs: cargo build --release, in letters')
 
@@ -88,7 +88,7 @@ class EndOfAMessageAtTheTop(unittest.TestCase):
         r = Reconciler(lambda line: ' for ' in line)
         r.feed(['a', 'b', 'Grolm hits a bat for 9 points of damage.', "Grolm's Holy Strike hits a bat for 30 points of Holy Damage.",
                 'Grolm hits a bat for 17 points of damage.'])
-        new = ['Skelo hits a bat for 5 points of damage.', "Skelo's Rot Soul hits a bat for 74 points of Disease Damage."]
+        new = ['Drovo hits a bat for 5 points of damage.', "Grolm's Rot Soul hits a bat for 74 points of Disease Damage."]
         lines, state = r.feed(['Holy Damage.', 'Grolm hits a bat for 17 points of damage.', *new])
         self.assertEqual((lines, state), (new, 'burst'))
 

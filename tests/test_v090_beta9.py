@@ -28,7 +28,7 @@ def hit(n, who='You slash'):
 
 
 LOG = [hit(n) for n in range(100, 160)]
-CHAT = [f'Vanna says, line {n}' for n in range(8)]
+CHAT = [f'Mirra says, line {n}' for n in range(8)]
 SIZE = 8
 
 
@@ -126,8 +126,8 @@ class Lines(unittest.TestCase):
         self.assertEqual(self.event("a tundra wolf's Rend bleeds YOU for 3 points of Bleed Damage."),
                          ('a tundra wolf', 'incoming', 'Rend', 'Pedra', 3))
         finder = PartyFinder(Catalog.load())
-        finder.add_line("Vanna's Barbed Wound bleeds a tundra wolf for 12 points of Bleed Damage.")
-        self.assertEqual(finder.abilities['Vanna'], {'Barbed Wound': 1})
+        finder.add_line("Mirra's Barbed Wound bleeds a tundra wolf for 12 points of Bleed Damage.")
+        self.assertEqual(finder.abilities['Mirra'], {'Barbed Wound': 1})
 
 
 class Recording(unittest.TestCase):
@@ -171,21 +171,21 @@ class InTheApp(AppCase):
         ui = self.open()
         with mock.patch.object(self.app, 'RECORDINGS', self.d / 'recordings'):
             ui.start_recording()
-            self.assertIsNone(ui.recorder)
+            self.assertIsNone(ui.capture.recorder)
             ui.capturing = True
             ui.set_pref('record_images', True)
-            folder = ui.recorder.folder
+            folder = ui.capture.recorder.folder
             self.assertEqual(folder.parent, self.d / 'recordings')
             ui.set_pref('record_images', False)
-            self.assertIsNone(ui.recorder)
+            self.assertIsNone(ui.capture.recorder)
             ui.capturing = False
             self.assertEqual(len(list(folder.parent.iterdir())), 1)
 
     def test_a_scrolled_chat_is_shown(self):
         ui = self.open()
         ui.capturing = True
-        ui.note_health('party', last_reconcile_state='scrolled-back')
-        ui.note_health('personal', last_reconcile_state='matched')
+        ui.health.note('party', last_reconcile_state='scrolled-back')
+        ui.health.note('personal', last_reconcile_state='matched')
         self.assertEqual(ui.capture_quality(), ('The chat is scrolled up', False))
         ui.capturing = False
 

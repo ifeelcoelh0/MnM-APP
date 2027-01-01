@@ -59,7 +59,7 @@ class MomentReader:
 
     def _person(self, text: str) -> str:
         name = re.sub(r"['’]s$", '', text.strip())
-        return self.config.resolve_ocr_actor(name) or name
+        return self.config.resolve_ocr(name) or name
 
     def read(self, line: str, timestamp: float, window: str = '', abilities=None) -> Moment | None:
         text = normalize_combat_text(re.sub(r'\s+', ' ', TIME_PREFIX.sub('', line)).strip().replace('’', "'"))
@@ -93,26 +93,29 @@ class MomentReader:
         return None
 
 
-def resist_table(moments, player: str) -> list[dict]:
-    """Per ability of the player: attempts, resisted and percentage.
+class Resists:
+    """Per ability of the player: attempts, resisted and percentage, for the whole session.
 
     The percentage exists only when successful attempts can also be seen.
     """
-    rows: dict[str, dict] = {}
-    for m in moments:
-        if not m.ability or not (m.actor == player or (m.kind == 'effect_start' and not m.actor)):
-            continue
-        row = rows.setdefault(m.ability, {'cast': 0, 'effect_start': 0, 'resist': 0, 'immune': 0, 'last': None})
+    def __init__(self, player: str):
+        self.player = player
+        self._seen: dict[str, dict] = {}
+
+    def add(self, m: Moment):
+        if not m.ability or not (m.actor == self.player or (m.kind == 'effect_start' and not m.actor)):
+            return
+        row = self._seen.setdefault(m.ability, {'cast': 0, 'effect_start': 0, 'resist': 0, 'immune': 0})
         if m.kind in row:
             row[m.kind] += 1
-        if m.kind == 'resist':
-            row['last'] = {'timestamp': m.timestamp, 'target': m.target}
-    table = []
-    for ability, n in rows.items():
-        if not n['resist'] and not n['immune']:
-            continue
-        attempts = max(n['cast'], n['effect_start'] + n['resist'] + n['immune'])
-        seen = n['cast'] or n['effect_start']
-        table.append({'ability': ability, 'attempts': attempts if seen else None, 'resisted': n['resist'],
-                      'immune': n['immune'], 'percent': 100 * n['resist'] / attempts if seen else None, 'last': n['last']})
-    return sorted(table, key=lambda r: (-r['resisted'], r['ability']))
+
+    def rows(self) -> list[dict]:
+        table = []
+        for ability, n in self._seen.items():
+            if not n['resist'] and not n['immune']:
+                continue
+            attempts = max(n['cast'], n['effect_start'] + n['resist'] + n['immune'])
+            seen = n['cast'] or n['effect_start']
+            table.append({'ability': ability, 'attempts': attempts if seen else None, 'resisted': n['resist'],
+                          'immune': n['immune'], 'percent': 100 * n['resist'] / attempts if seen else None})
+        return sorted(table, key=lambda r: (-r['resisted'], r['ability']))

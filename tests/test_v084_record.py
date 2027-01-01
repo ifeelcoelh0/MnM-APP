@@ -89,23 +89,23 @@ class Rejected(Folder):
 class AppRecord(AppCase):
     def feed(self, ui, *screens):
         for i, lines in enumerate(screens):
-            ui.process_scan(OCRResult(list(lines), tesseract_ms=100.0), 100.0 + i, 0.0)
+            ui.tracker.read(OCRResult(list(lines), tesseract_ms=100.0), 100.0 + i, 0.0)
 
     def test_metrics_survive_restart_and_reach_the_archive(self):
         ui = self.open()
         self.feed(ui, ['A row', 'B row'], ['A row', 'B row', MINE], ['x'], ['A row', 'B row', MINE])
-        ui.dropped_frames = 4
-        before = (ui.ocr_calls, ui.reconciler.uncertain_frames, dict(ui.audit_counts), ui.avg_ocr_ms)
+        ui.health.dropped_frames = 4
+        before = (ui.health.ocr_calls, ui.tracker.reconciler.uncertain_frames, dict(ui.health.outcomes), ui.health.avg_ocr_ms)
         self.assertEqual(before[:2], (4, 1))
         ui.close()
         ui = self.open()
-        self.assertEqual((ui.ocr_calls, ui.reconciler.uncertain_frames, dict(ui.audit_counts), ui.avg_ocr_ms), before)
-        self.assertEqual(ui.dropped_frames, 4)
+        self.assertEqual((ui.health.ocr_calls, ui.tracker.reconciler.uncertain_frames, dict(ui.health.outcomes), ui.health.avg_ocr_ms), before)
+        self.assertEqual(ui.health.dropped_frames, 4)
         ui.region = {'left': 0, 'top': 0, 'width': 300, 'height': 200}
         ui.check_ocr = lambda: 'ok'
         ui.start_live = lambda resume=True: True
         ui.new_session()
-        self.assertEqual((ui.ocr_calls, ui.reconciler.uncertain_frames, ui.dropped_frames), (0, 0, 0))
+        self.assertEqual((ui.health.ocr_calls, ui.tracker.reconciler.uncertain_frames, ui.health.dropped_frames), (0, 0, 0))
         self.assertIsNone(ui.stats.get_info('metrics'))
         record = inspect_archive(enumerate_archives(self.d / 'sessions')[0])
         self.assertEqual((record.metrics['ocr_calls'], record.metrics['dropped_frames']), (4, 4))
@@ -122,7 +122,7 @@ class AppRecord(AppCase):
                 self.feed(ui, ['A row', 'B row'], ['A row', 'B row', LATE[0], MINE])
                 self.box.askyesno.reset_mock()
                 self.box.askyesno.return_value = answer
-                ui.other.set('Quero'); ui.apply_config()
+                ui.group.add('Quero')
                 self.box.askyesno.assert_called_once()
                 self.feed(ui, ['A row', 'B row', LATE[0], MINE], ['B row', LATE[0], MINE])
                 self.assertEqual(ui.stats.report(110)['totals']['Quero']['damage'], damage)
@@ -135,7 +135,7 @@ class AppRecord(AppCase):
 
     def test_misread_heal_is_recorded(self):
         ui = self.open()
-        ui.ingest_lines(['Your Healing Touch heals you for 40 Heaith.', 'You begin casting.'], 100)
+        ui.tracker.ingest_lines(['Your Healing Touch heals you for 40 Heaith.', 'You begin casting.'], 100)
         ui.save_record()
         self.assertEqual([r[3] for r in ui.stats.rejected()], ['unrecognized_amount'])
         target = self.d / 'd.json'
@@ -145,7 +145,7 @@ class AppRecord(AppCase):
 
     def test_choice_when_resuming_an_older_session(self):
         ui = self.open()
-        ui.ingest_lines([MINE], 100)
+        ui.tracker.ingest_lines([MINE], 100)
         ui.toggle_run()  # same run: no question (stops at the missing region)
         self.box.askyesnocancel.assert_not_called()
         ui.close()

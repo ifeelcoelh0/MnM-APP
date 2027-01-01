@@ -1,6 +1,6 @@
 # Interface
 
-`App` (`app.py`) is the only controller. The views only call its public methods and receive a finished `View`.
+`App` (`app.py`) is the only controller. The views only call its public methods, or those of `app.group`, and receive a finished `View`. The other parts are in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 | File | Responsibility |
 | --- | --- |
@@ -8,11 +8,12 @@
 | `ui/main_window.py` | The four pages and the first steps; only the visible one is refreshed |
 | `ui/start_screen.py` | What opens first, over the main window: go on or update |
 | `ui/overlay.py` | The clickable bar and the click-through body under it: place, size, session buttons, covered-area warning |
+| `ui/area_picker.py` | The box dragged on the screen around what to read |
 | `ui/widgets.py`, `ui/theme.py` | Parts and colours. Sizes are pixels at 100%, multiplied by the scale of the screen |
 | `ui/ornaments.py` | Frames, rules, bar segments, the castle and the app icon, all drawn by code |
 | `fonts/` | The two pixel fonts; `native.add_fonts` loads them only for the app |
 | `personal.py` | The user's numbers, added up as they arrive |
-| `party_finder.py` | Who seems to be in the party, their classes, pets and spelling. It only suggests; `App.answer_suggestion` changes the party |
+| `party_finder.py` | Who seems to be in the party, their classes, pets and spelling. It only suggests; `group.py` changes the party |
 | `game_frames.py` | Reads the target and party frames of the game, in areas the user may choose |
 | `targets.py`, `durations.py` | The enemy being fought; debuff durations learned from the chat |
 | `ui/icons.py`, `ui/class_picker.py` | The small drawings, as text; the class list that shows them |

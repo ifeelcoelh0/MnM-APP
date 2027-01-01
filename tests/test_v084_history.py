@@ -222,15 +222,15 @@ class SafeFiles(Folder):
 @GRAPHICAL
 class AppFlow(AppCase):
     def party(self, ui):
-        ui.other.set('Gralm, Grolm')
-        ui.pet_map.set('Skeleton=Gralm')
-        ui.apply_config()
+        ui.group.add('Gralm')
+        ui.group.add('Grolm')
+        ui.group.set_pet('Skeleton', 'Gralm')
         ui.stats.add_many(events())
 
     def test_remove_player_through_the_interface(self):
         ui = self.open()
         self.party(ui)
-        ui.remove_party_player('Gralm')
+        ui.group.remove('Gralm')
         self.assertEqual(ui.config.players, ['Grolm'])
         ui.mode.set('Total damage')
         self.assertIn(('Gralm (left)', '47'), [row[:2] for row in ui.view.ranking])
@@ -248,15 +248,16 @@ class AppFlow(AppCase):
     def test_rename_same_or_other_character(self):
         ui = self.open()
         self.party(ui)
-        ui.me.set('Mario'); ui.apply_config()            # placeholder: no question
+        ui.group.set_my_name('Mario')            # placeholder: no question
         self.box.askyesno.assert_not_called()
-        ui.pet_map.set('Lobo=Mario'); ui.apply_config()
+        ui.group.remove_pet('Skeleton')
+        ui.group.set_pet('Lobo', 'Mario')
         self.box.askyesno.return_value = True
-        ui.me.set('Pedra'); ui.apply_config()
+        ui.group.set_my_name('Pedra')
         self.assertEqual(ui.config.pets, {'Lobo': 'Pedra'})
         self.assertEqual(ui.stats.report(110)['totals']['Pedra']['damage'], 3)
         self.box.askyesno.return_value = False
-        ui.me.set('Outro'); ui.apply_config()
+        ui.group.set_my_name('Outro')
         self.assertEqual(ui.config.pets, {})
         t = ui.stats.report(110)['totals']
         self.assertEqual((t['Pedra']['damage'], t['Outro']['damage']), (3, 0))
@@ -264,7 +265,7 @@ class AppFlow(AppCase):
     def test_correction_asks_first_and_keeps_a_copy(self):
         ui = self.open()
         self.party(ui)
-        ui.pet_map.set('Skeleton=Grolm'); ui.apply_config()
+        ui.group.set_pet('Skeleton', 'Grolm')
         self.box.askyesno.return_value = False
         ui.correct_history()
         self.assertEqual(ui.stats.report(110)['totals']['Gralm']['damage'], 47)

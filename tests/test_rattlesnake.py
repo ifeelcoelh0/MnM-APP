@@ -37,9 +37,9 @@ class RattlesnakeRegression(unittest.TestCase):
     def test_visual_detector_independent(self):
         d=FrameChangeDetector()
         a=Image.new('RGB',(480,250),'black')
-        self.assertTrue(d.check(a)[0])
-        self.assertFalse(d.check(a)[0])
+        self.assertTrue(d.check(a))
+        self.assertFalse(d.check(a))
         ImageDraw.Draw(a).rectangle((1,2,350,35),fill='white')
-        self.assertTrue(d.check(a)[0])
+        self.assertTrue(d.check(a))
 
 if __name__ == '__main__': unittest.main()

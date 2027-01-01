@@ -26,14 +26,6 @@ class ArchivedSession:
     metrics: dict | None = None
 
     @property
-    def total_damage(self):
-        return sum(row['damage'] for row in self.totals.values())
-
-    @property
-    def total_healing(self):
-        return sum(row['healing'] for row in self.totals.values())
-
-    @property
     def duration(self):
         if self.started is None or self.ended is None:
             return 0

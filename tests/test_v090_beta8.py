@@ -136,7 +136,7 @@ class ExportSelected(AppCase):
         self.page = self.ui.main_ui.pages['sessions']
 
     def scan(self, *lines):
-        self.ui.process_scan(OCRResult(list(lines)), time.time(), 0.0, PERSONAL)
+        self.ui.tracker.read(OCRResult(list(lines)), time.time(), 0.0, PERSONAL)
 
     def export(self, path):
         self.page.refresh()

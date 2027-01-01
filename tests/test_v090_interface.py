@@ -11,6 +11,7 @@ from PIL import Image
 from alerts import Alerts
 from catalog import CLASSES
 from engine import Event, Moment, PartyConfig, PartyStats, interpret_line, score
+from capture import MAX_REREADS
 from ocr_source import FrameChangeDetector, OCRResult
 from personal import PersonalStats
 import preferences
@@ -30,7 +31,7 @@ class Preferences(unittest.TestCase):
         self.assertEqual(found['shortcuts'], {'size': 'Ctrl+Alt+O', 'pause': 'Alt+F9', 'new_session': 'Ctrl+Alt+N'})
 
     def test_choices_of_the_portuguese_versions_are_kept(self):
-        from app import valid_preferences
+        from preferences import valid_preferences
         found = valid_preferences({'mode': 'Cura total', 'overlay_size': 'Grande', 'show_me': True, 'overlay_locked': False,
                                    'panels': {'party': [4.6, -9], 'me': [1, 2]}, 'shortcuts': {'lock': 'Ctrl+F8'}})
         self.assertEqual((found['mode'], found['overlay_size'], found['overlay_at'], found['shortcuts']['size']),
@@ -180,14 +181,14 @@ class Interface(AppCase):
     def test_every_class_and_page_settles(self):
         app, now = self.ui, time.time()
         app.main_ui.show_page('combat')
-        app.ingest_lines(['You hit a tundra wolf for 50 points of damage.', 'a tundra wolf resisted your Omen of Lethargy V.',
+        app.tracker.ingest_lines(['You hit a tundra wolf for 50 points of damage.', 'a tundra wolf resisted your Omen of Lethargy V.',
                           'A tundra wolf hits YOU for 9 points of damage.'], now)
         for ability in ('Mesmerize', 'Exhaustion'):
             app.start_timer_by_hand(ability, 'an elder frost giant shaman of the north')
         for size in ('1200x840', '1000x600'):
             app.root.geometry(size)
             for class_name in ('', *CLASSES):
-                app.set_class('Pedra', class_name)
+                app.group.set_class('Pedra', class_name)
                 app.render()
                 self.settle()
                 page = app.main_ui.pages['combat']
@@ -199,7 +200,7 @@ class Interface(AppCase):
 
     def test_overlay_shows_more_and_less(self):
         app, now = self.ui, time.time()
-        app.ingest_lines(['You hit a bat for 50 points of damage.', 'You try to hit a bat, but miss!', 'a bat resists your Exhaustion!',
+        app.tracker.ingest_lines(['You hit a bat for 50 points of damage.', 'You try to hit a bat, but miss!', 'a bat resists your Exhaustion!',
                           'Your Touch of Nature heals Grolm for 13 Health.'], now)
         app.start_timer_by_hand('Mesmerize', 'a bat')
         app.show_overlay()
@@ -254,7 +255,7 @@ class Interface(AppCase):
     def test_ending_takes_two_clicks_and_keeps_the_session(self):
         app = self.ui
         app.show_overlay()
-        app.ingest_lines([HIT.format(50)], time.time())
+        app.tracker.ingest_lines([HIT.format(50)], time.time())
         app.render()
         end = app.overlay.bar.buttons['end']
         end.command()
@@ -272,7 +273,7 @@ class Interface(AppCase):
 
     def test_a_session_that_cannot_be_saved_stays_open(self):
         app = self.ui
-        app.ingest_lines([HIT.format(50)], time.time())
+        app.tracker.ingest_lines([HIT.format(50)], time.time())
         with mock.patch.object(self.app, 'archive_and_rotate', side_effect=OSError('disk full')):
             app.end_session()
         self.assertEqual((app.stats.event_count, app.capture_quality()[0]), (1, 'Paused'))
@@ -280,7 +281,7 @@ class Interface(AppCase):
 
     def test_a_correction_reaches_the_personal_numbers(self):
         def scan(at, *lines):
-            self.ui.process_scan(OCRResult(list(lines)), at, 0, PERSONAL)
+            self.ui.tracker.read(OCRResult(list(lines)), at, 0, PERSONAL)
         now, old = time.time(), [HIT.format(1), HIT.format(2)]
         scan(now, *old)
         for amount in (35, 135, 135):
@@ -290,19 +291,19 @@ class Interface(AppCase):
 
     def test_a_still_screen_is_looked_at_again_for_a_while(self):
         frames, detector, image = queue.Queue(maxsize=8), FrameChangeDetector(), Image.new('RGB', (90, 60))
-        self.ui.queue_frame(image, 0, detector, frames, 0)
-        self.ui.queue_frame(image, 0, detector, frames, 0)  # still busy with the first
+        self.ui.capture.queue_frame(image, 0, detector, frames, 0)
+        self.ui.capture.queue_frame(image, 0, detector, frames, 0)  # still busy with the first
         self.assertEqual(frames.qsize(), 1)
         frames.get()
-        self.ui.queue_frame(image, 0, detector, frames, 0)
+        self.ui.capture.queue_frame(image, 0, detector, frames, 0)
         self.assertEqual(frames.qsize(), 0)  # too soon
         looks = 0
         for _ in range(20):
             detector.reread_at = 0
-            self.ui.queue_frame(image, 0, detector, frames, 0)
+            self.ui.capture.queue_frame(image, 0, detector, frames, 0)
             while not frames.empty():
                 looks += bool(frames.get())
-        self.assertEqual((looks, detector.rereads), (self.app.MAX_REREADS, 0))
+        self.assertEqual((looks, detector.rereads), (MAX_REREADS, 0))
 
     def test_only_the_visible_page_is_refreshed(self):
         pages = self.ui.main_ui.pages

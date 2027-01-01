@@ -6,29 +6,22 @@ from unittest.mock import patch
 
 from PIL import Image, ImageDraw
 from ocr_engine import Engine
-from ocr_source import OCRReader, PROFILES
+from ocr_source import FrameChangeDetector, OCRReader
 from engine import PartyConfig, PartyStats, parse_line
 from reconciler import Reconciler
 
 
 class ReaderTests(unittest.TestCase):
-    def test_unchanged_image_skips_tesseract(self):
+    def test_only_a_changed_image_is_worth_reading(self):
         a = Image.new('RGB', (480, 250), 'black')
         b = a.copy()
         ImageDraw.Draw(b).text((8, 190), 'You pierce a bat for 25 points of damage.', fill='white')
-        reader = OCRReader(profile=PROFILES[0])
-        with patch.object(Engine, 'read', return_value=[(9, 'You pierce a bat for 25 points of damage.')]) as mock:
-            first = reader.scan(a)
-            same = reader.scan(a)
-            changed = reader.scan(b)
-        self.assertEqual(first.lines, ['You pierce a bat for 25 points of damage.'])
-        self.assertIsNone(same.lines)
-        self.assertIsNotNone(changed.lines)
-        self.assertEqual(mock.call_count, 2)
+        detector = FrameChangeDetector()
+        self.assertEqual([detector.check(image) for image in (a, a, b)], [True, False, True])
 
-    def test_standalone_with_no_change_detection_always_ocr(self):
+    def test_an_image_without_rows_is_always_read_whole(self):
         im = Image.new('RGB', (200, 100), 'black')
-        reader = OCRReader(detect_unchanged=False)
+        reader = OCRReader()
         with patch.object(Engine, 'read', return_value=[(9, 'You slash a bat for 5 points of damage.')]) as mock:
             self.assertIsNotNone(reader.scan(im).lines)
             self.assertIsNotNone(reader.scan(im).lines)
@@ -79,18 +72,18 @@ class ParserIntegrityTests(unittest.TestCase):
             self.assertEqual(parse_line(line,cfg), [], msg=line)
 
     def test_single_commit_for_batch_and_dynamic_pet_owner(self):
-        cfg=PartyConfig('Tu',['Skelo','Vanna'],{'Ropoptil':'Skelo'})
-        lines=["Ropoptil's Strike hits a rat for 3 points of damage.",
+        cfg=PartyConfig('Tu',['Drovo','Mirra'],{'Tomomtil':'Drovo'})
+        lines=["Tomomtil's Strike hits a rat for 3 points of damage.",
                'You slash a rat for 5 points of damage.']
         events = [e for line in lines for e in parse_line(line,cfg,100)]
         with tempfile.TemporaryDirectory() as temp:
             stats = PartyStats(cfg, Path(temp)/'events.sqlite3')
             stats.add_many(events)
-            self.assertEqual(stats.report(now=100)['totals']['Skelo']['damage'],3)
-            stats.config=PartyConfig('Tu',['Skelo','Vanna'],{'Ropoptil':'Vanna'})
-            self.assertEqual(stats.report(now=100)['totals']['Skelo']['damage'],3)
+            self.assertEqual(stats.report(now=100)['totals']['Drovo']['damage'],3)
+            stats.config=PartyConfig('Tu',['Drovo','Mirra'],{'Tomomtil':'Mirra'})
+            self.assertEqual(stats.report(now=100)['totals']['Drovo']['damage'],3)
             stats.correct_history(stats.pending_corrections())
-            self.assertEqual(stats.report(now=100)['totals']['Vanna']['damage'],3)
+            self.assertEqual(stats.report(now=100)['totals']['Mirra']['damage'],3)
             stats.close()
 
 

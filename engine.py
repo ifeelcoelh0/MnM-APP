@@ -21,6 +21,7 @@ TIME_PREFIX = re.compile(r'^\s*(?:\[\d{1,2}:\d{2}(?::\d{2})?\]\s*|\d{1,2}:\d{2}:
 NUMBER = r'(?P<amount>[0-9,]+)'
 _PLAIN_AMOUNT = re.compile(r'[0-9]+')
 _GROUPED_AMOUNT = re.compile(r'[1-9][0-9]{0,2}(?:,[0-9]{3})+')
+ANY_AMOUNT = re.compile(r'\bfor\s*[0-9][0-9,]*', re.I)
 MAX_AMOUNT = 10_000_000  # far above any observed hit; protects totals and SQLite
 
 
@@ -121,13 +122,9 @@ class PartyConfig:
                  classes: dict[str, str] | None = None):
         self.classes = classes if classes is not None else {}  # character -> class
         self.player_name = player_name.strip() or PLACEHOLDER
-        self.players = players if players is not None else ['Skelo', 'Vanna']
-        self.pets = pets if pets is not None else {'Ropoptil': 'Skelo'}
-        self.aliases = aliases if aliases is not None else {
-            'Skello': 'Skelo', 'Skelo': 'Skelo',
-            'Rapoptil': 'Ropoptil', 'Rapoltil': 'Ropoptil', 'Ropoptil': 'Ropoptil',
-            'Skellos': 'Skelo',
-        }
+        self.players = players if players is not None else []
+        self.pets = pets if pets is not None else {}
+        self.aliases = aliases if aliases is not None else {}  # a misread name -> the right one
 
     @property
     def members(self):
@@ -137,8 +134,7 @@ class PartyConfig:
         token = (name or '').strip().strip('.,!')
         if token.casefold() in ('you', 'your', 'yourself', 'tu'):
             return self.player_name
-        # Exact configured names always win over convenience aliases. In particular,
-        # a real player named Skello must never disappear due to Skello -> Skelo.
+        # Exact configured names always win over aliases.
         entities = self.members + list(self.pets)
         by_name = {n.casefold(): n for n in entities}
         exact = by_name.get(token.casefold())
@@ -148,12 +144,8 @@ class PartyConfig:
         mapped = alias_map.get(token.casefold())
         return by_name.get(mapped.casefold()) if mapped else None
 
-    def resolve_ocr_target(self, name: str) -> str | None:
-        """Only match a victim uniquely among the active party and pets."""
-        return self.resolve(name) or unique_name_match(name, self.members + list(self.pets))
-
-    def resolve_ocr_actor(self, name: str) -> str | None:
-        """Restrict fuzzy attacker correction to *configured* actors."""
+    def resolve_ocr(self, name: str) -> str | None:
+        """Also a misread name, when it can only be one of the party and its pets."""
         return self.resolve(name) or unique_name_match(name, self.members + list(self.pets))
 
     def lost_apostrophe(self, token: str) -> str | None:
@@ -164,11 +156,11 @@ class PartyConfig:
         return by_name.get(token[:-1].casefold())
 
     def owner(self, actor: str) -> str | None:
-        canonical = self.resolve_ocr_actor(actor)
+        canonical = self.resolve_ocr(actor)
         if canonical is None:
             return None
         if canonical in self.pets:
-            return self.resolve_ocr_actor(self.pets[canonical])
+            return self.resolve_ocr(self.pets[canonical])
         return canonical if canonical in self.members else None
 
     def class_of(self, name: str) -> str:
@@ -181,7 +173,7 @@ class PartyConfig:
     @classmethod
     def neutral(cls):
         """First run or nothing recoverable: nobody else's names, ever."""
-        return cls(PLACEHOLDER, players=[], pets={}, aliases={})
+        return cls()
 
     @classmethod
     def from_dict(cls, data):
@@ -213,13 +205,13 @@ def _identity_and_ability(subject: str, config: PartyConfig):
         return config.player_name, '', 'You'
     m = re.match(r"^(.+?)[’']s\s+(.+)$", subject)
     if m:
-        actor = config.resolve_ocr_actor(m.group(1))
+        actor = config.resolve_ocr(m.group(1))
         if actor:
             return actor, m.group(2).strip(), m.group(1)
     first, _, ability = subject.partition(' ')
     if ability and (actor := config.lost_apostrophe(first)):
         return actor, ability.strip(), first
-    actor = config.resolve_ocr_actor(subject)
+    actor = config.resolve_ocr(subject)
     return (actor, '', subject) if actor else (None, '', '')
 
 
@@ -254,7 +246,7 @@ def _action_head(head: str, config: PartyConfig):
             if re.match(r'(?!(?:hits?|bleeds|burns)\s)\S.*?\s(?:hits?|bleeds|burns)\s', remainder, re.I):
                 actor = config.lost_apostrophe(actor_raw)
                 spell = actor is not None
-        actor = actor or config.resolve_ocr_actor(actor_raw)
+        actor = actor or config.resolve_ocr(actor_raw)
     if not actor:
         return None
     if spell:
@@ -292,7 +284,7 @@ def _victim_in_head(head: str, config: PartyConfig):
             match = ACTION_RE.fullmatch(f'{typo.group(1)} pierces {typo.group(2)}')
         if not match:
             return None
-    target = config.resolve(match['target']) or config.resolve_ocr_target(match['target'])
+    target = config.resolve_ocr(match['target'])
     if not target or target not in config.members and target not in config.pets:
         return None
     origin = match['actor'].strip()
@@ -372,7 +364,7 @@ def interpret_line(line: str, config: PartyConfig, timestamp: float | None = Non
                 source, ability, actor_raw = _identity_and_ability(m['actor'], config)
                 if source:
                     target_raw = m['target'].strip()
-                    target = (config.resolve_ocr_target(target_raw) or target_raw)
+                    target = (config.resolve_ocr(target_raw) or target_raw)
                     inferred = target_raw.lower() in ('them', 'themselves')
                     if target_raw.lower() in ('you', 'yourself'):
                         target = config.player_name
@@ -489,7 +481,6 @@ class PartyStats:
     refresh, and does not change who was credited for past events. A deque of the last `window_s` seconds is
     advanced as time passes. SQLite is the authority for the full history. Without a database the in-memory fallback is used in tests.
     """
-    FIELDS = ('damage', 'healing', 'incoming')
     def __init__(self, config: PartyConfig, db_file: Path | None = None):
         self._config = config
         self._memory = []
@@ -559,8 +550,9 @@ class PartyStats:
 
     @config.setter
     def config(self, new):
-        self._config = new
-        self.rebuild()
+        members, self._config = self._config.members, new
+        if new.members != members:  # every event keeps its own owner; only the list of players can change
+            self.rebuild()
 
     _COLUMNS = ('timestamp,source,kind,amount,ability,target,school,raw,inferred_target,source_raw,'
                 'target_raw,confidence,normalized,corrections,owner,pet,attribution,window')
@@ -728,8 +720,9 @@ class PartyStats:
         if self._window_at is None or now < self._window_at or window != self._window_len:
             self._recent = self._per_player()
             self._window.clear()
-            # Uses an indexed timestamp range on disk, not all historical events.
-            for e in self.iter_events(since=now-window, until=now):
+            # Uses an indexed timestamp range on disk, not all historical events. By time, because
+            # they leave in this order and recovered events were stored after later ones.
+            for e in sorted(self.iter_events(since=now-window, until=now), key=lambda e: e.timestamp):
                 self._fold_recent_event(e)
         else:
             # Events may have arrived after the last report. They are appended
@@ -874,10 +867,20 @@ class PartyStats:
     def recoverable(self, names) -> list[tuple[int, list[Event]]]:
         """Rejected lines that today's party explains and that involve `names`."""
         wanted = {n.casefold() for n in names}
-        found = []
+
+        def involved(text, timestamp=0.0):
+            return [e for e in interpret_line(text, self.config, timestamp).events
+                    if (e.target if e.kind == 'incoming' else e.source).casefold() in wanted]
+
+        # Most lines differ only in the amount, so who is in them is found out once for each sentence.
+        sentences, found = {}, []
         for row_id, timestamp, line, _, window in self.rejected():
-            events = [replace(e, window=window) for e in interpret_line(line, self.config, timestamp).events
-                      if (e.target if e.kind == 'incoming' else e.source).casefold() in wanted]
+            sentence = ANY_AMOUNT.sub('for 7', line)
+            if sentence not in sentences:
+                sentences[sentence] = bool(involved(sentence))
+            if not sentences[sentence]:
+                continue
+            events = [replace(e, window=window) for e in involved(line, timestamp)]
             events = [e for e in events if self.counts(e)]
             if events:
                 found.append((row_id, events))
@@ -899,7 +902,9 @@ class PartyStats:
             self._memory.extend(events)
             gone = {row_id for (row_id,) in ids}
             self._memory_rejected = [r for i, r in enumerate(self._memory_rejected) if i not in gone]
-        self.rebuild()  # they are older than events already counted
+        for e in events:
+            self._count(e)
+        self._window_at = None  # they are older than events already counted
 
     def unknown(self, s: str):
         if len(self.invalid) < 300 and s not in self.invalid:

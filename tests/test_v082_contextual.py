@@ -1,14 +1,12 @@
 """v0.8.2 acceptance tests: context, persistence, attribution and safety."""
 from __future__ import annotations
-import csv
 import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
 
 from combat_context import AbilityBook
-from engine import Event, PartyConfig, PartyStats, interpret_line, parse_line
-from reconciler import Reconciler
+from engine import PartyConfig, PartyStats, interpret_line, parse_line
 from roster import PlayerRoster
 from session_lifecycle import SessionClock
 
@@ -181,21 +179,6 @@ class PersistenceAndAttribution(unittest.TestCase):
             self.assertAlmostEqual(restored.effective_duration(100,320),40)
             restored.save(path)
             self.assertAlmostEqual(SessionClock.load(path).effective_duration(100,320),40)
-
-class ReconciliationSafety(unittest.TestCase):
-    def test_uncertain_delta_never_advances_baseline(self):
-        r=Reconciler()
-        old=['Skello slashes a bat for 11 points of damage.',
-             'Grolm slashes a bat for 22 points of damage.',
-             'Tu pierce a bat for 33 points of damage.']
-        self.assertEqual(r.feed(old)[1],'baseline')
-        checkpoint=r.previous.copy()
-        delta,state=r.feed_delta([old[-1]],18)
-        self.assertEqual(delta,[])
-        self.assertEqual(r.previous,checkpoint)
-        new=old+['Grolm slashes a bat for 35 points of damage.']
-        accepted,state=r.feed(new)
-        self.assertEqual(accepted,['Grolm slashes a bat for 35 points of damage.'])
 
 if __name__=='__main__':
     unittest.main()

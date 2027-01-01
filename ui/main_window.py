@@ -1,7 +1,7 @@
 """Main window: Combat, Group, Sessions, Settings and the first steps.
 
-Pages only call public actions of App. Reading, storage and session changes
-stay in App and the engine.
+Pages only call public actions of App and its Group. Reading, storage and session
+changes stay out of here.
 """
 from __future__ import annotations
 from datetime import datetime
@@ -10,7 +10,7 @@ import re
 import threading
 import time
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import ttk
 
 from engine import PLACEHOLDER
 from preferences import CHOICES, parse_shortcut
@@ -172,7 +172,7 @@ class SuggestionBar(tk.Frame):
         text, yes, no = suggestion_text(first)
         buttons = tk.Frame(self, bg=t.PANEL)
         buttons.pack(side='right')
-        answer = self.app.answer_suggestion
+        answer = self.app.group.answer
         if first.kind == 'pet':
             self.owner.set(first.other)
             ttk.Combobox(buttons, textvariable=self.owner, values=self.app.config.members, state='readonly', width=16,
@@ -180,7 +180,7 @@ class SuggestionBar(tk.Frame):
         self.yes = button(buttons, yes, lambda: self.accept(first), primary=True)
         self.yes.pack(side='left')
         if sure > 1 and first.kind == 'player':
-            button(buttons, f'Add all {sure}', self.app.add_suggested_players).pack(side='left', padx=(t.px(8), 0))
+            button(buttons, f'Add all {sure}', self.app.group.add_all_suggested).pack(side='left', padx=(t.px(8), 0))
         self.no = button(buttons, no, lambda: answer(first, False))
         self.no.pack(side='left', padx=(t.px(8), 0))
         more = f'   (1 of {len(found)})' if len(found) > 1 else ''
@@ -193,7 +193,7 @@ class SuggestionBar(tk.Frame):
         if suggestion.kind == 'pet' and not self.owner.get():
             self.app.status.set(f'Choose the owner of {suggestion.name} first.')
             return
-        self.app.answer_suggestion(suggestion, True, self.owner.get())
+        self.app.group.answer(suggestion, True, self.owner.get())
 
 
 def suggestion_text(s) -> tuple[str, str, str]:
@@ -250,7 +250,7 @@ class CombatPage(Page):
         self.end_button.pack(side='right', padx=(0, t.px(8)))
         self.overlay_button = button(self.head, 'Show overlay', app.toggle_overlay)
         self.overlay_button.pack(side='right', padx=t.px(8))
-        self.class_box = class_picker(self.head, app.my_class.get(), lambda c: app.set_class(app.config.player_name, c))
+        self.class_box = class_picker(self.head, app.my_class, lambda c: app.group.set_class(app.config.player_name, c))
         self.class_box.pack(side='right')
         strip = tk.Frame(self.body, bg=t.BG)
         strip.pack(fill='x', pady=(0, t.px(18)))
@@ -338,14 +338,14 @@ class CombatPage(Page):
 
     def refresh(self):
         app = self.app
-        self.class_box.set(app.my_class.get())
+        self.class_box.set(app.my_class)
         window = app.prefs['dps_window']
         self.mode_box.configure(values=[mode_label(m, window) for m in MODES])
         self.mode_box.set(mode_label(app.mode.get(), window))
 
     def update_view(self, view):
         app = self.app
-        layout = LAYOUTS[role_of(app.my_class.get())]
+        layout = LAYOUTS[role_of(app.my_class)]
         if view.by_group.get('mez') and ('mez',) not in layout:
             layout = (('mez',),) + layout
         if layout != self._layout:
@@ -390,7 +390,7 @@ class CombatPage(Page):
         if 'resists' in self.blocks:
             self.blocks['resists'].show_rows(
                 [(r['ability'], '–' if r['attempts'] is None else r['attempts'], r['resisted'] + r['immune'],
-                  '–' if r['percent'] is None else f'{r["percent"]:.0f}%') for r in self.app.resists()[:8]])
+                  '–' if r['percent'] is None else f'{r["percent"]:.0f}%') for r in self.app.personal.resists.rows()[:8]])
             last = mine.last_resist
             set_text(self.last_resist, f'Last: {last.ability} on {last.target}, '
                      f'{datetime.fromtimestamp(last.timestamp):%H:%M:%S}' if last else '')
@@ -423,7 +423,7 @@ class Dialog(tk.Toplevel):
 class TimerDialog(Dialog):
     def __init__(self, app):
         super().__init__(app, 'Add a timer')
-        mine = app.catalog.of_class(app.my_class.get())
+        mine = app.catalog.of_class(app.my_class)
         names = [a.name for a in mine if a.category in GROUP and a.status != 'removed']
         ability, target = tk.StringVar(value=names[0] if names else ''), tk.StringVar()
         for text, make in (('Ability', lambda: ttk.Combobox(self, textvariable=ability, values=names, width=30, font=t.font(14))),
@@ -491,12 +491,11 @@ class FrameRows:
                      fg=t.ACCENT if ready else t.WARN if moved else t.MUTED)
             remove.pack(side='right', padx=(0, t.px(8))) if ready else remove.pack_forget()
 
-
     def reads(self, kind) -> str:
         if kind == MEMBERS:
             names = len(self.app.finder.listed)
             return f'Reads {names} player{"s" * (names != 1)}' if names else ''
-        return f'Reads {self.app.target_read}' if self.app.capturing and self.app.target_read else ''
+        return f'Reads {self.app.tracker.target_read}' if self.app.capturing and self.app.tracker.target_read else ''
 
 
 class SetupPage(Page):
@@ -511,7 +510,7 @@ class SetupPage(Page):
         me = self.section('1. Your character')
         self.name = tk.StringVar()
         line = me.row('Name and class', 'Write the name as the game does.')
-        self.my_class = class_picker(line, app.my_class.get(), self.pick_class)
+        self.my_class = class_picker(line, app.my_class, self.pick_class)
         self.my_class.pack(side='right')
         field = ttk.Entry(line, textvariable=self.name, width=20, font=t.font(14))
         field.pack(side='right', padx=t.px(8))
@@ -536,7 +535,7 @@ class SetupPage(Page):
         if name != self._saved_name:  # otherwise keep what is being typed
             self._saved_name = name
             self.name.set('' if name == PLACEHOLDER else name)
-        self.my_class.set(self.app.my_class.get())
+        self.my_class.set(self.app.my_class)
         self.windows.refresh()
         self.frames.refresh()
         ready = bool(self.app.region)
@@ -546,12 +545,11 @@ class SetupPage(Page):
     def save_name(self):
         name = self.name.get().strip()
         if name and name != self.app.config.player_name:
-            self.app.me.set(name)
-            self.app.apply_config()
+            self.app.group.set_my_name(name)
 
     def pick_class(self, class_name):
         self.save_name()
-        self.app.set_class(self.app.config.player_name, class_name)
+        self.app.group.set_class(self.app.config.player_name, class_name)
 
     def start(self):
         if not self.app.capturing:
@@ -586,16 +584,15 @@ class FiltersDialog(Dialog):
             label(self, text, 14, color=color, wraplength=t.px(620)).pack(anchor='w', pady=(0, t.px(10)))
         columns = tk.Frame(self, bg=t.BG)
         columns.pack(fill='x')
-        for i, (window, names) in enumerate(FILTERS.items()):
-            section = Section(columns, window)
-            first = section if not i else first
+        sections = [Section(columns, window) for window in FILTERS]
+        for i, (section, names) in enumerate(zip(sections, FILTERS.values())):
             section.grid(row=0, column=i, sticky='nsew', padx=(t.px(16) if i else 0, 0))
             for name in names:
                 label(section, name, 14).pack(anchor='w', pady=t.px(1))
         for heading, names in EXTRA_FILTERS.items():
-            label(first, heading, 13, color=t.MUTED).pack(anchor='w', pady=(t.px(10), 0))
+            label(sections[0], heading, 13, color=t.MUTED).pack(anchor='w', pady=(t.px(10), 0))
             for name in names:
-                label(first, name, 14).pack(anchor='w', pady=t.px(1))
+                label(sections[0], name, 14).pack(anchor='w', pady=t.px(1))
         button(self, 'Close', self.destroy).pack(anchor='e', pady=(t.px(16), 0))
 
 
@@ -607,11 +604,12 @@ class GroupPage(Page):
         me = self.section('Your character')
         line = tk.Frame(me, bg=t.PANEL)
         line.pack(fill='x')
-        name = ttk.Entry(line, textvariable=app.me, width=24, font=t.font(14))
-        name.pack(side='left')
-        name.bind('<Return>', lambda _: app.apply_config())
-        button(line, 'Save name', app.apply_config).pack(side='left', padx=t.px(8))
-        self.my_class = class_picker(line, app.my_class.get(), lambda c: self.pick_class(app.config.player_name, c))
+        self.name, self._saved_name = tk.StringVar(), None
+        field = ttk.Entry(line, textvariable=self.name, width=24, font=t.font(14))
+        field.pack(side='left')
+        field.bind('<Return>', lambda _: self.save_name())
+        button(line, 'Save name', self.save_name).pack(side='left', padx=t.px(8))
+        self.my_class = class_picker(line, app.my_class, lambda c: self.pick_class(app.config.player_name, c))
         self.my_class.pack(side='left', padx=(t.px(16), 0))
         self.my_pet = tk.Frame(me, bg=t.PANEL)
         self.my_pet.pack(fill='x')
@@ -626,12 +624,13 @@ class GroupPage(Page):
         self.members.columnconfigure(2, weight=1)
         add = tk.Frame(party, bg=t.PANEL)
         add.pack(fill='x', pady=(t.px(12), 0))
-        self.known = ttk.Combobox(add, textvariable=app.player_choice, width=22, font=t.font(14))
+        self.player = tk.StringVar()
+        self.known = ttk.Combobox(add, textvariable=self.player, width=22, font=t.font(14))
         self.known.pack(side='left')
-        self.known.bind('<Return>', lambda _: app.add_party_player())
-        button(add, 'Add to party', app.add_party_player).pack(side='left', padx=t.px(8))
-        self.forget = button(add, 'Forget player', app.forget_player)
-        app.player_choice.trace_add('write', lambda *_: self.show_forget())
+        self.known.bind('<Return>', lambda _: self.add_player())
+        button(add, 'Add to party', self.add_player).pack(side='left', padx=t.px(8))
+        self.forget = button(add, 'Forget player', self.forget_player)
+        self.player.trace_add('write', lambda *_: self.show_forget())
 
         pets = self.section('Pets')
         tk.Label(pets.head, image=icon(pets, 'pet', 1.5), bg=t.PANEL, bd=0).pack(side='left', padx=t.px(10))
@@ -661,9 +660,27 @@ class GroupPage(Page):
     def opened(self):
         self.refresh()
 
+    def save_name(self):
+        self.app.group.set_my_name(self.name.get())
+        self._show_name(again=True)  # as it was understood, or as it was
+
+    def _show_name(self, again=False):
+        name = self.app.config.player_name
+        if again or name != self._saved_name:  # otherwise keep what is being typed
+            self._saved_name = name
+            self.name.set(name)
+
+    def add_player(self):
+        if self.app.group.add(self.player.get()):
+            self.player.set('')
+
+    def forget_player(self):
+        if self.app.group.forget(self.player.get()):
+            self.player.set('')
+
     def show_forget(self):
         """Only for a name that is on the list and out of the party."""
-        if self.app.player_choice.get() in self.known.cget('values'):
+        if self.player.get() in self.known.cget('values'):
             self.forget.pack(side='right')
         else:
             self.forget.pack_forget()
@@ -677,7 +694,7 @@ class GroupPage(Page):
         field.pack(side='left')
 
         def save(_=None):
-            if self.save_pet(name.get().strip(), owner):
+            if self.app.group.set_pet(name.get(), owner):
                 name.set('')
         field.bind('<Return>', save)
         button(line, 'Save pet', save).pack(side='left', padx=t.px(8))
@@ -689,20 +706,21 @@ class GroupPage(Page):
         return config.class_of(player) in self.app.catalog.pet_classes and player not in config.pets.values()
 
     def pick_class(self, player, class_name):
-        self.app.set_class(player, class_name)
+        self.app.group.set_class(player, class_name)
         if player in self.pet_fields:
             self.pet_fields[player].focus_set()
 
     def refresh(self):
         app, config = self.app, self.app.config
-        self.my_class.set(app.my_class.get())
+        self._show_name()
+        self.my_class.set(app.my_class)
         self.known.configure(values=[n for n in app.roster.names if n not in config.members])
         self.owner_box.configure(values=config.members)
         if self.pet_owner.get() not in config.members:
             self.pet_owner.set(config.player_name)
-        guesses = {p: app.suggested_class(p) for p in config.players if not config.class_of(p)}
+        guesses = {p: app.group.class_guess(p) for p in config.players if not config.class_of(p)}
         listed = MEMBERS in app.frame_regions
-        state = config.to_dict(), guesses, listed, app.members_state
+        state = config.to_dict(), guesses, listed, app.group.list_state
         if state == self._drawn:
             return
         self._drawn = state
@@ -716,7 +734,7 @@ class GroupPage(Page):
         if self.wants_pet(config.player_name):
             self._pet_field(self.my_pet, config.player_name).pack(anchor='w', pady=(t.px(10), 0))
         if listed:
-            names, unread = app.members_state
+            names, unread = app.group.list_state
             text = 'Filled from the party list of the game while tracking.'
             text += f' {names} read' + (f', {unread} not read yet.' if unread else '.') if names or unread else ''
             label(self.members, text, 13, color=t.WARN if unread else t.MUTED).grid(row=6, columnspan=4, sticky='w', pady=(t.px(8), 0))
@@ -731,38 +749,19 @@ class GroupPage(Page):
                        lambda p=player, c=guesses[player]: self.pick_class(p, c)).grid(row=i, column=2, sticky='w', padx=t.px(12))
             elif self.wants_pet(player):
                 self._pet_field(self.members, player).grid(row=i, column=2, sticky='w', padx=t.px(12))
-            button(self.members, 'Remove', lambda p=player: app.remove_party_player(p)).grid(row=i, column=3, pady=t.px(3))
+            button(self.members, 'Remove', lambda p=player: app.group.remove(p)).grid(row=i, column=3, pady=t.px(3))
         if not config.pets:
             label(self.pets, 'No pets. The damage of a pet counts for its owner.', color=t.MUTED).grid(sticky='w')
         for i, (pet, owner) in enumerate(sorted(config.pets.items(), key=lambda kv: kv[0].casefold())):
             label(self.pets, pet, 14, True).grid(row=i, column=0, sticky='w', padx=(0, t.px(20)))
             label(self.pets, f'owned by {owner}', color=t.SOFT).grid(row=i, column=1, sticky='w')
-            button(self.pets, 'Remove', lambda p=pet: self.remove_pet(p)).grid(row=i, column=2, pady=t.px(3))
+            button(self.pets, 'Remove', lambda p=pet: app.group.remove_pet(p)).grid(row=i, column=2, pady=t.px(3))
         if writing in self.pet_fields:
             self.pet_fields[writing].focus_set()
 
-    def _use_pets(self, pets):
-        self.app.pet_map.set(', '.join(f'{k}={v}' for k, v in pets.items()))
-        self.app.apply_config()
-
     def add_pet(self):
-        if self.save_pet(self.pet_name.get().strip(), self.pet_owner.get()):
+        if self.app.group.set_pet(self.pet_name.get(), self.pet_owner.get()):
             self.pet_name.set('')
-
-    def save_pet(self, pet, owner) -> bool:
-        members = self.app.config.members
-        if not pet or len(pet) > 50 or not all(c.isalnum() or c in " '-" for c in pet):
-            messagebox.showwarning('Pet', 'Enter a valid pet name.')
-            return False
-        if owner not in members or pet.casefold() in {m.casefold() for m in members}:
-            messagebox.showwarning('Pet', 'Choose an owner from the party. A pet cannot have the name of a player.')
-            return False
-        pets = {k: v for k, v in self.app.config.pets.items() if k.casefold() != pet.casefold()}
-        self._use_pets({**pets, pet: owner})
-        return True
-
-    def remove_pet(self, pet):
-        self._use_pets({k: v for k, v in self.app.config.pets.items() if k != pet})
 
 
 def archive_title(path) -> str:
@@ -817,9 +816,8 @@ class SessionsPage(Page):
         self.refresh()
 
     def refresh(self):
-        from app import DATA
         chosen = self.chosen()
-        self.items = enumerate_archives(DATA / 'sessions')
+        self.items = enumerate_archives(self.app.sessions_folder)
         self.list.delete(0, 'end')
         self.list.insert('end', ' Current session', *(' ' + archive_title(p) for p in self.items))
         self.select(chosen if chosen in self.items else None)
@@ -950,9 +948,9 @@ class SettingsPage(Page):
         switch(warnings, 'show_estimated', 'Show estimated timers', 'The ones the game does not confirm.')
 
         shortcuts = self.section('Shortcuts', sides[1])
-        for action, title in (('size', 'Change overlay size'), ('pause', 'Start or pause'),
+        for action, name in (('size', 'Change overlay size'), ('pause', 'Start or pause'),
                               ('new_session', 'New session')):
-            ShortcutButton(shortcuts.row(title), app, action).pack(side='right')
+            ShortcutButton(shortcuts.row(name), app, action).pack(side='right')
 
         help_ = self.section('Help')
         button(help_.row('Report a problem', 'Saves a file to send to whoever helps you. It has the text of your combat '
@@ -1020,9 +1018,9 @@ class SettingsPage(Page):
         app = self.app
         self.windows.refresh()
         self.frames.refresh()
-        mine = [a for a in app.catalog.of_class(app.my_class.get()) if a.status != 'removed']
+        mine = [a for a in app.catalog.of_class(app.my_class) if a.status != 'removed']
         total = sum(a.status != 'removed' for a in app.catalog.abilities)
-        set_text(self.base_text, f'{len(mine)} for {app.my_class.get()}, {total} in total' if mine and app.my_class.get() else f'{total} in total')
+        set_text(self.base_text, f'{len(mine)} for {app.my_class}, {total} in total' if mine and app.my_class else f'{total} in total')
 
     def update_view(self, _view):
         self.frames.refresh()
@@ -1081,15 +1079,14 @@ class ReadingTest(Dialog):
     def read(self, regions, exe):
         try:
             from mss import mss
-            from PIL import Image
+            from capture import grab
             from letters import Letters
-            from ocr_source import AUTO_PROFILE, OCRReader
+            from ocr_source import OCRReader
             with mss() as capture:
-                shots = {w: capture.grab(r) for w, r in regions.items()}
+                images = {w: grab(capture, r) for w, r in regions.items()}
             found = []
-            for window, shot in shots.items():
-                image = Image.frombytes('RGB', shot.size, shot.bgra, 'raw', 'BGRX')
-                reader = OCRReader(exe, AUTO_PROFILE, detect_unchanged=False, reuse_rows=True, letters=Letters())
+            for window, image in images.items():
+                reader = OCRReader(exe, letters=Letters())
                 try:
                     result = reader.scan(image)
                 finally:
@@ -1107,7 +1104,7 @@ class ReadingTest(Dialog):
             return
         found = self.done[0]
         if isinstance(found, Exception):
-            self.app.note_error('Reading test', found)
+            self.app.health.note_error('Reading test', found)
             set_text(self.note, f'The text could not be read: {found}', fg=t.WARN)
             return
         self.note.destroy()

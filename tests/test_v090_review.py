@@ -59,7 +59,7 @@ class ReadingStopped(AppCase):
         ui = self.open()
         ui.capturing = True
         ui.show_overlay()
-        ui.msg_queue.put(('error', 'OCR: broken', ui.generation))
+        ui.capture.messages.put(('error', 'OCR: broken', ui.capture.generation))
         ui.drain_messages()
         ui.render()
         self.assertEqual(ui.capture_quality(), ('Stopped by a problem', False))
@@ -71,20 +71,20 @@ class ReadingStopped(AppCase):
         ui = self.open()
         frames, stop = queue.Queue(), threading.Event()
         for _ in range(4):
-            frames.put((None, 0.0, 0.0, 0.0, 1.0, 0.0))
+            frames.put((None, 0.0, True, 0.0))
 
         class Reader:
             memory = mock.Mock(whole=True)
             def __init__(self, *args, **kwargs): ...
             def close(self): ...
-            def scan(self, image, capture_ms):
+            def scan(self, image):
                 if frames.empty():
                     stop.set()
                 return OCRResult(None)
-        with mock.patch.object(self.app, 'OCRReader', Reader):
-            ui.live_ocr_loop(stop, ui.generation, '', '', frames, False)
+        with mock.patch('capture.OCRReader', Reader):
+            ui.capture.ocr_loop(stop, ui.capture.generation, '', frames, None)
         ui.drain_messages()
-        self.assertEqual(ui.dropped_frames, 2)  # four taken, the first and the last were read
+        self.assertEqual(ui.health.dropped_frames, 2)  # four taken, the first and the last were read
 
 
 if __name__ == '__main__':

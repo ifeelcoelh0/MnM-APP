@@ -139,7 +139,7 @@ def details(app) -> dict[str, list]:
     tables['Resists', '', 'Resisted', '%'] = [
         (r['ability'], '', str(r['resisted'] + r['immune']) if r['attempts'] is None else
          f"{r['resisted'] + r['immune']} of {r['attempts']}", '–' if r['percent'] is None else f"{r['percent']:.0f}%")
-        for r in app.resists()[:5]]
+        for r in app.personal.resists.rows()[:5]]
     tables['Your healing', '', 'Heals', 'Healed'] = [
         (name, '', fmt_number(count), fmt_number(amount)) for name, count, amount in mine.ordered(mine.heal_ability)[:5]]
     return {columns: rows for columns, rows in tables.items() if rows}

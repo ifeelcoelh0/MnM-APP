@@ -6,12 +6,14 @@ rank (II vs III) is never silently changed into a different valid rank.
 """
 from __future__ import annotations
 from collections import defaultdict, deque
+from functools import lru_cache
 from pathlib import Path
 import re
 import time
 from safe_store import read_json, write_json
 
 
+@lru_cache(maxsize=20_000)  # the same few words come in every line
 def edit_distance(a: str, b: str, limit: int = 3) -> int:
     a, b = a.casefold(), b.casefold()
     if abs(len(a) - len(b)) > limit:

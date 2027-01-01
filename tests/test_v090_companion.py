@@ -10,7 +10,7 @@ from PIL import Image, ImageDraw
 from catalog import CATEGORIES, CLASSES, SHIPPED_FILE, Catalog, read_import
 from combat_context import AbilityBook
 from engine import Event, PartyConfig, PartyStats, interpret_line
-from moments import MomentReader, resist_table
+from moments import MomentReader, Resists
 from ocr_source import Ink, OCRResult, RowMemory
 from safe_store import write_json
 from session_history import inspect_archive
@@ -203,7 +203,10 @@ class Moments(unittest.TestCase):
     def test_percentage_needs_successful_attempts(self):
         lines = ['a bat resisted your Exhaustion.', 'a bat resisted your Mesmerize.',
                  'a bat has been mesmerized.', 'a rat has been mesmerized.', 'a cat has been mesmerized.']
-        table = {r['ability']: r for r in resist_table([self.reader.read(l, 1.0) for l in lines], 'Pedra')}
+        seen = Resists('Pedra')
+        for line in lines:
+            seen.add(self.reader.read(line, 1.0))
+        table = {r['ability']: r for r in seen.rows()}
         self.assertEqual((table['Mesmerize']['attempts'], table['Mesmerize']['percent']), (4, 25))
         self.assertIsNone(table['Exhaustion']['percent'])
 
@@ -368,7 +371,7 @@ class CompanionApp(AppCase):
         self.ui.region, self.ui.party_region = region, dict(region, top=300)
 
     def scan(self, window, *lines, at=100.0):
-        self.ui.process_scan(OCRResult(list(lines)), at, 0.0, window)
+        self.ui.tracker.read(OCRResult(list(lines)), at, 0.0, window)
 
     def test_same_hit_in_both_windows_counts_once(self):
         old = ['Grolm hits a cat for 1 points of damage.', 'Grolm hits a cat for 2 points of damage.']
@@ -381,7 +384,7 @@ class CompanionApp(AppCase):
         self.assertEqual((totals['Pedra']['damage'], totals['Grolm']['damage']), (14, 23))
         self.assertEqual({(e.owner, e.window) for e in self.ui.stats.iter_events()},
                          {('Pedra', PERSONAL), ('Grolm', PARTY)})
-        self.assertEqual(self.ui.audit_counts['other_window'], 4)
+        self.assertEqual(self.ui.health.outcomes['other_window'], 4)
 
     def test_one_window_still_counts_everything(self):
         self.ui.party_region = None
@@ -402,7 +405,7 @@ class CompanionApp(AppCase):
         self.assertEqual([t.ability for t in self.ui.timers.active(now)], ['Mesmerize'])
         self.assertEqual([m.kind for m in self.ui.stats.moments()], ['effect_start', 'resist'])
         self.assertEqual([r[2:] for r in self.ui.stats.rejected()] or
-                         [r[1:] for r in self.ui.unsaved_rejected], [('Something never seen before.', 'unread', PERSONAL)])
+                         [r[1:] for r in self.ui.tracker.unsaved_rejected], [('Something never seen before.', 'unread', PERSONAL)])
         self.scan(PARTY, 'Grolm hits a cat for 1 points of damage.', at=now + 1)
         self.scan(PARTY, 'Grolm hits a cat for 1 points of damage.', 'Grolm hits a bat for 2 points of damage.', at=now + 2)
         self.assertEqual(self.ui.timers.active(now + 2)[0].reasons, [timers.MAY_HAVE_BROKEN])
@@ -424,10 +427,11 @@ class CompanionApp(AppCase):
         self.assertEqual((mine.ordered(mine.heal_target), mine.ordered(mine.heal_ability)),
                          ([('Grolm', 1, 7)], [('Heal', 1, 7)]))
         self.assertEqual((mine.last_resist.timestamp, mine.last_resist.target), (101.0, 'a bat'))
-        live = {k: v for k, v in vars(mine).items() if k != 'version'}
-        self.ui.save_events(); self.ui.save_moments(); self.ui.rebuild_personal()
-        again = {k: v for k, v in vars(self.ui.personal).items() if k != 'version'}
-        self.assertEqual({**live, 'last_resist': None}, {**again, 'last_resist': None})
+        def numbers():
+            return {**vars(mine), 'version': 0, 'last_resist': None, 'resists': mine.resists.rows()}
+        live = numbers()
+        self.ui.tracker.save_events(); self.ui.tracker.save_moments(); self.ui.tracker.rebuild_personal()
+        self.assertEqual(live, numbers())
 
     def test_session_with_only_moments_is_archived(self):
         self.scan(PERSONAL, 'a')
@@ -440,9 +444,8 @@ class CompanionApp(AppCase):
         self.assertEqual(self.ui.stats.moments(), [])
 
     def test_class_is_saved_and_follows_a_rename(self):
-        self.ui.set_class('Grolm', 'Fighter')
-        self.ui.me.set('Marinha')
-        self.ui.apply_config()
+        self.ui.group.set_class('Grolm', 'Fighter')
+        self.ui.group.set_my_name('Marinha')
         saved = PartyConfig.load(self.d / 'config.json')
         self.assertEqual(saved.classes, {'Grolm': 'Fighter', 'Marinha': 'Enchanter'})
         self.assertIs(self.ui.timers.config, self.ui.config)
@@ -451,19 +454,19 @@ class CompanionApp(AppCase):
         self.ui.save_preferences()
         saved = json.loads((self.d / 'ui.json').read_text(encoding='utf-8'))
         self.assertEqual(saved['party_region']['top'], 300)
-        self.ui.note_health(PERSONAL, pending_frames=0, last_reconcile_state='matched', last_ocr_wall=50.0)
-        self.ui.note_health(PARTY, pending_frames=3, last_reconcile_state='uncertain-no-overlap', last_ocr_wall=10.0)
-        self.ui.note_health(PERSONAL, last_reconcile_state='matched', last_ocr_wall=60.0)
-        self.assertEqual((self.ui.pending_frames, self.ui.last_reconcile_state, self.ui.last_ocr_wall),
+        self.ui.health.note(PERSONAL, pending_frames=0, last_reconcile_state='matched', last_ocr_wall=50.0)
+        self.ui.health.note(PARTY, pending_frames=3, last_reconcile_state='uncertain-no-overlap', last_ocr_wall=10.0)
+        self.ui.health.note(PERSONAL, last_reconcile_state='matched', last_ocr_wall=60.0)
+        self.assertEqual((self.ui.health.pending_frames, self.ui.health.last_reconcile_state, self.ui.health.last_ocr_wall),
                          (3, 'uncertain-no-overlap', 10.0))
 
     def test_capture_ends_only_when_both_windows_have_stopped(self):
         self.ui.capturing = True
-        self.ui.running_windows = {PERSONAL, PARTY}
-        self.ui.msg_queue.put(('stopped', PERSONAL, self.ui.generation))
+        self.ui.capture.running = {PERSONAL, PARTY}
+        self.ui.capture.messages.put(('stopped', PERSONAL, self.ui.capture.generation))
         self.ui.drain_messages()
         self.assertTrue(self.ui.capturing)
-        self.ui.msg_queue.put(('stopped', PARTY, self.ui.generation))
+        self.ui.capture.messages.put(('stopped', PARTY, self.ui.capture.generation))
         self.ui.drain_messages()
         self.assertFalse(self.ui.capturing)
 
