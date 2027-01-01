@@ -174,7 +174,7 @@ class ResilientApp(unittest.TestCase):
             self.tmp.cleanup()
 
     def scan(self, *lines):
-        self.ui.msg_queue.put(('scan', OCRResult(list(lines)), 100.0, 0.0, '', self.ui.generation))
+        self.ui.capture.messages.put(('scan', OCRResult(list(lines)), 100.0, 0.0, '', self.ui.capture.generation))
 
     def tick(self):
         self.root.after_cancel(self.ui.poll_job)
@@ -185,38 +185,39 @@ class ResilientApp(unittest.TestCase):
     def test_failing_scan_does_not_stop_the_next_one(self):
         self.scan(A, B)
         self.tick()
-        with mock.patch.object(self.ui.reconciler, 'feed', side_effect=RuntimeError('failure')):
+        with mock.patch.object(self.ui.tracker.reconciler, 'feed', side_effect=RuntimeError('failure')):
             self.scan(A, B, X)
             self.tick()
-        self.assertEqual(self.ui.error_count, 1)
+        self.assertEqual(self.ui.health.error_count, 1)
         self.scan(A, B, X)
         self.tick()
         self.assertEqual(self.ui.stats.event_count, 1)
 
     def test_one_failing_line_keeps_the_rest_of_the_scan(self):
-        real = self.app.interpret_line
+        import tracker
+        real = tracker.interpret_line
         def flaky(line, *args, **kw):
             if line == X and kw.get('abilities'):
                 raise ValueError('failure')
             return real(line, *args, **kw)
-        self.ui.config = self.ui.stats.config = CFG
-        with mock.patch.object(self.app, 'interpret_line', flaky):
-            self.assertEqual(self.ui.ingest_lines([A, X, Y], 100), 2)
+        self.ui.tracker.use_config(CFG)
+        with mock.patch.object(tracker, 'interpret_line', flaky):
+            self.assertEqual(self.ui.tracker.ingest_lines([A, X, Y], 100), 2)
 
     def test_locked_state_file_does_not_stop_polling(self):
         self.ui._last_clock_save = 0
         with mock.patch.object(self.ui.clock, 'save', side_effect=PermissionError('em uso')):
             self.tick()
-        self.assertEqual(self.ui.error_count, 1)
+        self.assertEqual(self.ui.health.error_count, 1)
 
     def test_events_wait_in_memory_while_database_is_locked(self):
         with mock.patch.object(self.ui.stats, 'add_many', side_effect=sqlite3.OperationalError('locked')):
-            self.ui.ingest_lines([X], 100)
-            self.assertEqual(len(self.ui.unsaved_events), 1)
+            self.ui.tracker.ingest_lines([X], 100)
+            self.assertEqual(len(self.ui.tracker.unsaved_events), 1)
             self.assertIn('not saved', self.ui.capture_quality()[0])
         self.assertEqual(self.ui.stats.event_count, 0)
         self.tick()
-        self.assertEqual((self.ui.stats.event_count, self.ui.unsaved_events), (1, []))
+        self.assertEqual((self.ui.stats.event_count, self.ui.tracker.unsaved_events), (1, []))
 
     def test_new_session_refuses_to_discard_unsaved_events(self):
         self.ui.region = {'left': 0, 'top': 0, 'width': 300, 'height': 200}
@@ -224,24 +225,24 @@ class ResilientApp(unittest.TestCase):
         with mock.patch.object(self.ui.stats, 'add_many', side_effect=sqlite3.OperationalError('locked')), \
              mock.patch.object(self.app.messagebox, 'showerror') as warned, \
              mock.patch.object(self.app, 'archive_and_rotate') as rotate:
-            self.ui.ingest_lines([X], 100)
+            self.ui.tracker.ingest_lines([X], 100)
             self.ui.new_session()
         warned.assert_called_once()
         rotate.assert_not_called()
-        self.assertEqual(len(self.ui.unsaved_events), 1)
+        self.assertEqual(len(self.ui.tracker.unsaved_events), 1)
 
     def test_disputed_and_atypical_values_reach_the_database(self):
         self.scan(A, B); self.scan(A, B, X); self.scan(B, X2)
         self.tick()
         event, = self.ui.stats.iter_events()
         self.assertEqual((event.amount, event.confidence), (135, 'uncertain_amount'))
-        self.ui.ingest_lines([X] * 20 + [X.replace('135', '35')], 101)
+        self.ui.tracker.ingest_lines([X] * 20 + [X.replace('135', '35')], 101)
         self.assertEqual(list(self.ui.stats.iter_events())[-1].confidence, 'suspect_amount')
 
     def run_ocr(self, outcomes, after_stop=1):
         frames, stop = queue.Queue(), threading.Event()
         for _ in outcomes:
-            frames.put((None, 100.0, 0.0, 0.0, 1.0, 0.0))
+            frames.put((None, 100.0, True, 0.0))
         class Reader:
             memory = mock.Mock(whole=False)
             def __init__(self, *a, **k): self.left = list(outcomes)
@@ -251,11 +252,11 @@ class ResilientApp(unittest.TestCase):
                 if len(self.left) < after_stop: stop.set()
                 if isinstance(result, Exception): raise result
                 return result
-        with mock.patch.object(self.app, 'OCRReader', Reader):
-            self.ui.live_ocr_loop(stop, 7, '', '', frames, False)
+        with mock.patch('capture.OCRReader', Reader):
+            self.ui.capture.ocr_loop(stop, 7, '', frames, None)
         kinds = []
-        while not self.ui.msg_queue.empty():
-            kinds.append(self.ui.msg_queue.get()[0])
+        while not self.ui.capture.messages.empty():
+            kinds.append(self.ui.capture.messages.get()[0])
         return kinds
 
     def test_ocr_tolerates_isolated_failures_only(self):
@@ -272,9 +273,9 @@ class ResilientApp(unittest.TestCase):
 
     def test_quiet_screen_is_not_reported_as_stale(self):
         self.ui.capturing = True
-        self.ui.last_ocr_wall = 1.0
+        self.ui.health.last_ocr_wall = 1.0
         self.assertEqual(self.ui.capture_quality()[0], 'Running behind')
-        self.ui.msg_queue.put(('capture', False, 1.0, 0, 0, '', self.ui.generation))
+        self.ui.capture.messages.put(('capture', False, 1.0, 0, 0, '', self.ui.capture.generation))
         self.tick()
         self.assertIn('Tracking', self.ui.capture_quality()[0])
         self.ui.capturing = False
@@ -293,7 +294,7 @@ class ResilientApp(unittest.TestCase):
                 return Shot
         frames = queue.Queue(maxsize=3)
         with mock.patch('mss.mss', Screen):
-            self.ui.live_capture_loop(stop, 7, {}, frames)
+            self.ui.capture.capture_loop(stop, 7, {}, frames)
         self.assertEqual(len(opened), 2)
         self.assertEqual(frames.qsize(), 1)
 

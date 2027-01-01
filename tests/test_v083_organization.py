@@ -30,7 +30,7 @@ class ArchiveViewerTests(unittest.TestCase):
             self.assertEqual(record.events,3)
             self.assertEqual(record.totals['Jumel']['damage'],60)
             self.assertEqual(record.totals['Grolm']['incoming'],17)
-            self.assertEqual(record.total_damage,60)
+            self.assertEqual(sum(r['damage'] for r in record.totals.values()),60)
             self.assertEqual(record.duration,2)
             self.assertFalse(record.error)
             self.assertEqual(before,path.read_bytes())
@@ -56,15 +56,15 @@ class ArchiveViewerTests(unittest.TestCase):
     def test_read_legacy_schema_with_missing_optional_columns(self):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/'session_20260101.sqlite3'
-            cfg=PartyConfig('Tu',['Skello'],pets={},aliases={})
+            cfg=PartyConfig('Tu',['Drovvo'],pets={},aliases={})
             cfg.save(path.with_suffix('.json'))
             conn=sqlite3.connect(path)
             conn.execute('create table events(id integer primary key, timestamp real,source text,kind text,amount integer,ability text,target text)')
-            conn.execute("insert into events(timestamp,source,kind,amount,ability,target) values(100,'Skello','damage',22,'Slash','bat')")
+            conn.execute("insert into events(timestamp,source,kind,amount,ability,target) values(100,'Drovvo','damage',22,'Slash','bat')")
             conn.commit();conn.close()
             result=inspect_archive(path)
             self.assertFalse(result.error)
-            self.assertEqual(result.totals['Skello']['damage'],22)
+            self.assertEqual(result.totals['Drovvo']['damage'],22)
             self.assertEqual(result.events,1)
 
     def test_corrupt_archive_yields_error_not_crash(self):
@@ -121,8 +121,9 @@ class MainWindowTests(unittest.TestCase):
 
     def test_group_add_remove_friend_and_pet_without_confusing_library(self):
         group=self.ui.main_ui.pages['group']
-        self.ui.player_choice.set('Jumel')
-        self.ui.add_party_player()
+        group.player.set('Jumel')
+        group.add_player()
+        self.assertEqual(group.player.get(),'')
         self.assertIn('Jumel',self.ui.config.members)
         group.refresh()
         group.pet_name.set('Skeleton')
@@ -131,18 +132,16 @@ class MainWindowTests(unittest.TestCase):
         self.assertEqual(self.ui.config.pets['Skeleton'],'Jumel')
         self.assertIn('Jumel',self.ui.roster.names)
         group.refresh()
-        self.ui.remove_party_player('Jumel')
+        self.ui.group.remove('Jumel')
         self.assertNotIn('Jumel',self.ui.config.members)
         self.assertNotIn('Skeleton',self.ui.config.pets)
         self.assertIn('Jumel',self.ui.roster.names)
 
     def test_archive_preview_ignores_current_party_and_preserves_active(self):
-        self.ui.player_choice.set('Jumel')
-        self.ui.add_party_player()
+        self.ui.group.add('Jumel')
         self.ui.stats.add(parse_line('Jumel pierces a bat for 24 points of damage.',self.ui.config,100)[0])
         archive=archive_and_rotate(self.ui.stats,self.ui.config,self.folder)
-        self.ui.other.set('')
-        self.ui.apply_config()
+        self.ui.group.remove('Jumel')
         self.ui.stats.add(parse_line('You pierce a bat for 4 points of damage.',self.ui.config,110)[0])
         page=self.ui.main_ui.pages['sessions']
         self.ui.main_ui.show_page('sessions')

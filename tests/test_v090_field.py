@@ -160,7 +160,7 @@ class FieldApp(AppCase):
         self.ui.party_region = dict(self.ui.region, top=300)
 
     def scan(self, window, *lines):
-        self.ui.process_scan(OCRResult(list(lines)), time.time(), 0.0, window)
+        self.ui.tracker.read(OCRResult(list(lines)), time.time(), 0.0, window)
 
     def test_a_wrapped_line_counts_once(self):
         old = 'Grolm hits a cat for 1 points of damage.'

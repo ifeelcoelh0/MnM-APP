@@ -13,7 +13,7 @@ from windows import TITLES, covered
 from . import ornaments, theme as t
 from .definitions import MODES, mode_label
 from .view import details
-from .widgets import EffectRows, IconButton, RankRows, TableRows, fit, set_text, wrap_to_width
+from .widgets import EffectRows, IconButton, RankRows, TableRows, fit, set_text
 
 WIDTH = 350
 SIZES = {'Small': 0.9, 'Medium': 1.0, 'Large': 1.25}

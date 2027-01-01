@@ -14,7 +14,7 @@ import re
 from PIL import Image, ImageChops, ImageOps
 
 from combat_context import edit_distance
-from windows import MEMBERS, TARGET
+from windows import TARGET
 
 SHORTEST = 60  # pixels of a full bar
 LOWEST = 9  # rows

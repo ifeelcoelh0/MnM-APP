@@ -141,7 +141,7 @@ class PartyFinder:
         seen = []
         for name in sorted(set(self.results) | set(self.slain) | set(self.listed),
                            key=lambda n: (n not in self.listed, -self.slain[n], -self.results[n], n)):
-            if name in self.enemies or config.resolve_ocr_actor(name) or config.lost_apostrophe(name):
+            if name in self.enemies or config.resolve_ocr(name) or config.lost_apostrophe(name):
                 continue
             if any(alike(name, other) for other in seen):
                 continue  # a bad reading of somebody already suggested

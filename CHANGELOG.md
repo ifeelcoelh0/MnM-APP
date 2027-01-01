@@ -1,5 +1,15 @@
 # History of M&M Companion (formerly M&M Party Meter)
 
+## v0.9.0-beta17: Tidied up inside
+
+Nothing new to learn: the same features, with these problems fixed.
+
+- **Resists** covers the whole session. In long ones, the oldest resists used to leave the table.
+- The name you are writing in Group is no longer replaced when somebody joins or leaves the party.
+- If part of a session cannot be saved, the session stays open. Before, that part could end up in the next one.
+- Less of a pause when a player joins in a long session, and none when you choose a class.
+- DPS of the last seconds is right just after earlier results of a player are included.
+
 ## v0.9.0-beta16: Party members in another zone
 
 - Members in another zone, whose frame is dark and shows no class, now join your group and stay in it.

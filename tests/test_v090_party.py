@@ -119,7 +119,7 @@ class Suggested(AppCase):
 
     def scan(self, window, *lines):
         self.log[window] = [*self.log[window], *lines][-12:]
-        self.ui.process_scan(OCRResult(self.log[window]), time.time(), 0.0, window)
+        self.ui.tracker.read(OCRResult(self.log[window]), time.time(), 0.0, window)
 
     def hits(self, line, name, *amounts):
         for n in amounts:
@@ -127,11 +127,11 @@ class Suggested(AppCase):
         self.look()
 
     def look(self):
-        self.ui._suggested_at = None
-        self.ui.look_for_party()
+        self.ui.group._suggested_at = None
+        self.ui.group.look()
 
     def shown(self):
-        return [(s.kind, s.name, s.other) for s in self.ui.suggestions]
+        return [(s.kind, s.name, s.other) for s in self.ui.group.suggestions]
 
     def damage(self):
         return {k: v['damage'] for k, v in self.ui.get_report()['totals'].items() if v['damage']}
@@ -170,7 +170,7 @@ class Suggested(AppCase):
             self.hits(KICK, name, 1, 2, 3)
             self.scan(PARTY, SLAIN.format(name))
         self.hits(KICK, 'Haltorn', *range(1, 12))
-        ui.add_suggested_players()
+        ui.group.add_all_suggested()
         self.assertEqual(sorted(ui.config.players), ['Dawnmere', 'Grolm'])
         self.assertEqual(self.shown(), [('player', 'Haltorn', '')])
 
@@ -203,7 +203,7 @@ class Suggested(AppCase):
         self.assertEqual({(e.owner, e.pet) for e in ui.stats.iter_events()}, {('Grolm', 'Skelik')})
         self.assertEqual(self.damage(), {'Grolm': sum(range(1, 12))})
         # The user puts the old name back: it is theirs to decide.
-        ui.save_group(group('Grolm', pets={'Skelic': 'Grolm'}))
+        ui.group.change(**group('Grolm', pets={'Skelic': 'Grolm'}).to_dict())
         self.hits(STRIKE, 'Skelik', *range(20, 32))
         self.assertEqual(ui.config.pets, {'Skelic': 'Grolm'})
 
@@ -239,7 +239,7 @@ class Suggested(AppCase):
         page.pet_fields['Grolm'].insert(0, 'Kobo')
         page.pick_class('Dawnmere', 'Enchanter')  # draws the page again
         self.assertEqual(page.pet_fields['Grolm'].get(), 'Kobo')
-        self.assertTrue(page.save_pet('Kobo', 'Grolm'))
+        self.assertTrue(ui.group.set_pet('Kobo', 'Grolm'))
         self.assertEqual(ui.config.pets, {'Kobo': 'Grolm'})
         self.assertEqual(set(page.pet_fields), {'Pedra', 'Dawnmere'})
 

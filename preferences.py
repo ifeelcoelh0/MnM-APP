@@ -1,6 +1,9 @@
 """What the user can choose in Settings. Validated here, stored in ui.json."""
 from __future__ import annotations
 
+from ui.definitions import MODES, OLD_MODES
+from windows import valid_region
+
 CHOICES = {  # key: (allowed values, default)
     'overlay_size': (('Small', 'Medium', 'Large'), 'Medium'),
     'overlay_level': (('minimized', 'normal', 'expanded'), 'normal'),
@@ -51,6 +54,25 @@ def load(data: dict) -> dict:
     found['overlay_at'] = _place(data.get('overlay_at'))  # None until it is dragged
     found['game_exe'] = data['game_exe'] if isinstance(data.get('game_exe'), str) else ''
     return found
+
+
+def valid_preferences(data) -> dict:
+    """What ui.json keeps. Every usable value stays; one bad field must not cost the others."""
+    if not isinstance(data, dict):
+        raise ValueError('invalid structure')
+    data = {**data, 'mode': OLD_MODES.get(str(data.get('mode')), data.get('mode'))}
+    checks = {
+        **{key: valid_region(data.get(key)) for key in ('region', 'party_region', 'target_region', 'members_region')},
+        'screen': _place(data.get('screen')) is not None,
+        'mode': data.get('mode') in MODES,
+        'tesseract': isinstance(data.get('tesseract'), str),
+        'opacity': _number(data.get('opacity')) and 0.3 <= data['opacity'] <= 1,
+        'overlay_x': _number(data.get('overlay_x')),
+        'overlay_y': _number(data.get('overlay_y')),
+    }
+    if not isinstance(data.get('panels'), dict) and checks['overlay_x'] and checks['overlay_y']:
+        data = {**data, 'panels': {'party': [data['overlay_x'], data['overlay_y']]}}  # single overlay before 0.9
+    return {**load(data), **{key: data[key] for key, usable in checks.items() if usable}}
 
 
 MODIFIERS = {'Ctrl': 0x2, 'Alt': 0x1, 'Shift': 0x4}

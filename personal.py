@@ -5,13 +5,18 @@ Reading them never scans the session, so the screen can be refreshed often.
 from __future__ import annotations
 from collections import defaultdict
 
+from moments import Resists
+
 
 class PersonalStats:
     def __init__(self, player: str, idle_s: float = 10):
-        self.player, self.idle_s = player, idle_s
-        self.clear()
+        self.idle_s, self.version = idle_s, -1
+        self.restart(player)
 
-    def clear(self):
+    def restart(self, player: str):
+        """From zero. The version never repeats, so that the screens notice."""
+        self.player = player
+        self.version += 1
         self.damage = defaultdict(lambda: [0, 0])      # ability -> [hits, amount]
         self.heal_ability = defaultdict(lambda: [0, 0])
         self.heal_target = defaultdict(lambda: [0, 0])
@@ -23,7 +28,8 @@ class PersonalStats:
         self.last_resist = None
         self.fight_start = self.last_at = None
         self.finished_s = 0.0
-        self.version = 0
+        self.moments = 0
+        self.resists = Resists(self.player)
 
     def add_event(self, e, owner: str, pet: str | None = None):
         self.version += 1
@@ -53,6 +59,8 @@ class PersonalStats:
 
     def add_moment(self, m, is_mez: bool = False):
         self.version += 1
+        self.moments += 1
+        self.resists.add(m)
         if m.kind == 'effect_start' and is_mez:
             self.mezzes += 1
         if m.actor != self.player:

@@ -236,17 +236,6 @@ class Reconciler:
         self.baselines = 0
         self.rereads_ignored = 0
 
-    def feed_delta(self, current: list[str], pixel_scroll: int) -> tuple[list[str], str]:
-        """Fail closed until visual line-ID tracking is independently validated.
-
-        A cropped OCR strip and a pixel distance alone cannot tell old anchors
-        from repeated new attacks. This API MUST NOT return countable lines or
-        mutate the last confirmed baseline. Live capture uses full-frame OCR.
-        """
-        self.conflicts = []
-        self.uncertain_frames += 1
-        return [], 'uncertain-incremental'
-
     def _leave(self):
         """Another part of the log begins; the one until now may come back."""
         self._others = [rows for rows in (*self._others, (self._above + self._rows)[-KEEP_ROWS:]) if rows]

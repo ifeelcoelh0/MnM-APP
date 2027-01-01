@@ -23,7 +23,7 @@ INSTALLER = 'MnM_Companion_Setup.exe'
 REPOSITORY = 'https://github.com/ifeelcoelh0/MnM-APP'
 MINGW = 'x86_64-w64-mingw32-'
 RUST = 'x86_64-pc-windows-gnu'
-NOT_SHIPPED = ('benchmark_*', 'replay_diagnostic.py', 'sample_group.txt', '*.bat', 'requirements*.txt', 'build', 'tests',
+NOT_SHIPPED = ('*.bat', 'requirements*.txt', 'build', 'tests',
                'dist', 'data', 'letters', '.*', '__pycache__', 'docs', 'VALIDATION*', 'CHANGELOG*')
 # Parts of Python that the app never uses.
 STDLIB_LEFT_OUT = ('test', 'idlelib', 'ensurepip', 'lib2to3', 'turtledemo', 'site-packages', '__pycache__', 'pydoc_data', 'venv')
@@ -153,7 +153,7 @@ def main():
     options.add_argument('--version', help='only to test updates; normally the one in ui/definitions.py')
     options.add_argument('--notes', default='')
     chosen = options.parse_args()
-    from updates import STAGES, version_key
+    from updates import version_key
     source = (ROOT / 'ui/definitions.py').read_text('utf-8')
     version = chosen.version or re.search(r"APP_VERSION = '(.+)'", source)[1]
     numbers, kind, count = version_key(version)

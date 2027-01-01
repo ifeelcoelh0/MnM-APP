@@ -1,7 +1,6 @@
 """Reads the text of the combat log, without access to the game's process.
 
-One interface for video and live capture; the live one may skip images without
-visible changes. Damage numbers are NEVER guessed with fuzzy corrections.
+Damage numbers are NEVER guessed with fuzzy corrections.
 """
 from __future__ import annotations
 
@@ -19,45 +18,25 @@ from ocr_engine import Engine
 # thread each is as fast for these small images. Inherited by the processes.
 os.environ['OMP_THREAD_LIMIT'] = '1'
 
-# 2x is noticeably faster than the legacy 3x; the fallback Quality reproduces
-# the old image scale when small text requires it.
-PROFILES = ('Balanced (2x)', 'Fast (1.5x)', 'Quality (3x)')
-AUTO_PROFILE = 'Automatic'
-SCALES = {2.0: (2.0, 3.0, 2.5), 1.5: (1.5, 2.0)}  # large regions get cheaper ones
+# How much an image is enlarged for Tesseract. Rows are read several times, and another
+# scale makes other mistakes. Large images get cheaper ones.
+SCALES, LARGE_SCALES, LARGE = (2.0, 3.0, 2.5), (1.5, 2.0), 270
 OCR_TIMEOUT_S = 8  # a hung Tesseract must never block pausing or closing
+
 
 @dataclass
 class OCRResult:
-    lines: list[str] | None  # None: visual frame unchanged, no OCR necessary
-    capture_ms: float = 0.0
-    check_ms: float = 0.0
+    lines: list[str] | None  # None: nothing new was read
     preparation_ms: float = 0.0
     tesseract_ms: float = 0.0  # reading: Tesseract and the letters of the game
-    changed_pixels: float = 0.0
-    is_delta: bool = False
-    scroll_px: int = 0
     exact: bool = False  # all of it was read with the letters of the game
 
-    @property
-    def total_ms(self):
-        return self.capture_ms + self.check_ms + self.preparation_ms + self.tesseract_ms
 
-
-def _prepare(image: Image.Image, profile: str, factor: float = 0) -> Image.Image:
-    """`factor` changes only the scale: a second reading at another size makes
-    other mistakes, while the same size would repeat the same ones."""
-    image = image.convert('RGB')
-    if profile == PROFILES[2]:
-        # High quality: grayscale + 3x, for the smallest fonts.
-        base = ImageOps.invert(ImageOps.autocontrast(ImageOps.grayscale(image)))
-        factor = factor or 3.0
-    else:
-        # Max RGB preserves bright red, green and yellow damage/healing text.
-        red, green, blue = image.split()
-        base = ImageOps.invert(ImageOps.autocontrast(ImageChops.lighter(ImageChops.lighter(red, green), blue)))
-        factor = factor or (1.5 if profile == PROFILES[1] else 2.0)
-    scaled = (round(base.width * factor), round(base.height * factor))
-    return base.resize(scaled, Image.Resampling.BICUBIC)
+def _prepare(image: Image.Image, factor: float) -> Image.Image:
+    # Max RGB preserves bright red, green and yellow damage/healing text.
+    red, green, blue = image.convert('RGB').split()
+    base = ImageOps.invert(ImageOps.autocontrast(ImageChops.lighter(ImageChops.lighter(red, green), blue)))
+    return base.resize((round(base.width * factor), round(base.height * factor)), Image.Resampling.BICUBIC)
 
 
 @dataclass
@@ -334,14 +313,14 @@ class FrameChangeDetector:
 
     A change means OCR should be ATTEMPTED, not that a combat event exists.
     """
-    def __init__(self, threshold: float = 0.003):
-        self.threshold = threshold
+    THRESHOLD = 0.003  # of the pixels
+
+    def __init__(self):
         self.previous_thumbnail = None
         self.rereads = 0  # extra readings still wanted of a screen that stopped changing
         self.reread_at = 0.0
 
-    def check(self, image: Image.Image) -> tuple[bool, float, float]:
-        t0 = perf_counter()
+    def check(self, image: Image.Image) -> bool:
         small = ImageOps.grayscale(image).resize(
             (max(64, image.width // 3), max(32, image.height // 3)),
             Image.Resampling.BILINEAR)
@@ -350,101 +329,36 @@ class FrameChangeDetector:
             delta = ImageChops.difference(small, self.previous_thumbnail)
             changed_ratio = sum(delta.histogram()[25:]) / (small.width * small.height)
         self.previous_thumbnail = small
-        return changed_ratio >= self.threshold, (perf_counter() - t0) * 1000, changed_ratio
+        return changed_ratio >= self.THRESHOLD
 
 
 class OCRReader:
-    def __init__(self, executable: str = '', profile: str = PROFILES[0],
-                 detect_unchanged: bool = True, threshold: float = 0.003,
-                 incremental: bool = False, reuse_rows: bool = False, legible=None, letters: Letters | None = None):
-        self.letters = letters
-        self.memory = RowMemory(legible, letters) if reuse_rows else None
+    def __init__(self, executable: str = '', legible=None, letters: Letters | None = None):
+        self.letters, self.memory = letters, RowMemory(legible, letters)
+        self.engine = Engine(executable.strip().strip('"'), OCR_TIMEOUT_S)
         self._scans = 0
-        self.executable = executable.strip().strip('"')
-        self.engine = Engine(self.executable, OCR_TIMEOUT_S)
-        self.profile = profile if profile in PROFILES or profile == AUTO_PROFILE else AUTO_PROFILE
-        self.detect_unchanged = detect_unchanged
-        self.threshold = threshold
-        self.detector = FrameChangeDetector(threshold)
-        self.incremental = incremental
-        self._prev_processed = None
-        self._since_full = 0
 
     def close(self):
         self.engine.close()
         if self.letters:
             self.letters.close()
 
-    def reset(self):
-        self.detector = FrameChangeDetector(self.threshold)
-        self._prev_processed = None
-        self._since_full = 0
-
-    def _factor(self, picture, profile) -> float:
-        """Scale of this reading. Rows on screen are read several times, and
-        alternating the scale keeps one mistake from being repeated."""
-        if self.memory is None or self.profile != AUTO_PROFILE:
-            return 0
-        usual = 1.5 if profile == PROFILES[1] else 2.0
-        return SCALES[usual][self._scans % len(SCALES[usual])]
-
-    def scan(self, image: Image.Image, capture_ms: float = 0.0) -> OCRResult:
-        check_ms = 0.0
-        changed_ratio = 1.0
-        if self.detect_unchanged:
-            t0 = perf_counter()
-            changed, check_ms, changed_ratio = self.detector.check(image)
-            if not changed:
-                return OCRResult(None, capture_ms=capture_ms, check_ms=check_ms,
-                                 changed_pixels=changed_ratio)
-        is_delta = False
-        scroll_px = 0
-        input_image = image
-        if self.incremental and self._prev_processed is not None and self._since_full < 7:
-            from visual_scroll import estimate_scroll
-            scroll = estimate_scroll(self._prev_processed, image)
-            if scroll is not None:
-                scroll_px = scroll[0]
-                # Extra glyph margin was benchmarked against the group recording.
-                crop_h = min(image.height, scroll_px + 7)
-                if crop_h >= 21 and crop_h < image.height // 2:
-                    input_image = image.crop((0,image.height-crop_h,image.width,image.height))
-                    is_delta = True
-        self._prev_processed = image.copy()
-        self._since_full = self._since_full + 1 if is_delta else 0
-        preparation_ms = tesseract_ms = 0.0
+    def scan(self, image: Image.Image) -> OCRResult:
+        result = OCRResult(None)
 
         def recognise(picture: Image.Image) -> list[tuple[float, str]]:
-            nonlocal preparation_ms, tesseract_ms
             start = perf_counter()
-            # Small or short combat windows benefit from 2x; large regions use 1.5x
-            # to reduce OCR time. Changes are strictly algorithmic, never user profiles.
-            profile = ((PROFILES[1] if picture.height >= 270 else PROFILES[0])
-                       if self.profile == AUTO_PROFILE else self.profile)
-            prepared = _prepare(picture, profile, self._factor(picture, profile))
-            preparation_ms += (perf_counter() - start) * 1000
+            scales = LARGE_SCALES if picture.height >= LARGE else SCALES
+            prepared = _prepare(picture, scales[self._scans % len(scales)])
+            result.preparation_ms += (perf_counter() - start) * 1000
             start = perf_counter()
             found = self.engine.read(prepared)
-            tesseract_ms += (perf_counter() - start) * 1000
+            result.tesseract_ms += (perf_counter() - start) * 1000
             scale = prepared.height / picture.height
             return [(y / scale, text) for y, text in found]
 
-        if self.memory:
-            lines = self.memory.read(input_image, recognise)
-            self._scans += lines is not None
-            tesseract_ms += self.memory.letters_ms
-        else:
-            lines = [text for _, text in recognise(input_image)]
-        return OCRResult(lines, capture_ms=capture_ms,
-                         check_ms=check_ms, preparation_ms=preparation_ms,
-                         tesseract_ms=tesseract_ms, changed_pixels=changed_ratio,
-                         is_delta=is_delta, scroll_px=scroll_px,
-                         exact=bool(self.memory and self.memory.rows and all(row.exact for row in self.memory.rows)))
-
-
-def recognize(pil_image, executable: str = '', profile: str = PROFILES[0]) -> tuple[list[str], float]:
-    """Convenience wrapper for MP4 and standalone tests: OCR every frame."""
-    reader = OCRReader(executable, profile, detect_unchanged=False)
-    result = reader.scan(pil_image)
-    reader.close()
-    return result.lines or [], result.preparation_ms + result.tesseract_ms
+        result.lines = self.memory.read(image, recognise)
+        self._scans += result.lines is not None
+        result.tesseract_ms += self.memory.letters_ms
+        result.exact = bool(self.memory.rows) and all(row.exact for row in self.memory.rows)
+        return result

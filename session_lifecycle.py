@@ -1,11 +1,56 @@
 """Session boundaries independent from OCR/UI; safe backup before reset."""
 import contextlib
 from datetime import datetime
+import logging
 import os
 from pathlib import Path
 import sqlite3
 import time
-from safe_store import read_json, write_json
+from engine import Event, PartyStats
+from safe_store import read_json, set_aside, write_json
+
+log = logging.getLogger('mnm')
+
+
+def open_session(config, file: Path, notices: list[str]) -> PartyStats:
+    """Open the active session. A damaged database is set aside, never deleted."""
+    try:
+        return PartyStats(config, file)
+    except sqlite3.OperationalError:
+        raise  # locked, full disk or no permission: the data itself may be fine
+    except sqlite3.DatabaseError as exc:
+        log.error('Damaged database: %s', exc)
+        damaged = set_aside(file)
+        for suffix in ('-journal', '-wal', '-shm'):
+            extra = file.with_name(file.name + suffix)
+            if extra.exists():
+                extra.rename(damaged.with_name(damaged.name + suffix))
+        stats = PartyStats(config, file)
+        try:
+            count = _salvage_events(damaged, stats)
+        except sqlite3.Error:
+            count = 0
+        notices.append(f'The session database was damaged. {count} events were recovered; '
+                       f'the original file was kept as {damaged.name}.')
+        return stats
+
+
+def _salvage_events(damaged: Path, stats: PartyStats) -> int:
+    """Copy whatever is still readable from a damaged session into a new one."""
+    saved = []
+    with contextlib.closing(sqlite3.connect(f'{damaged.resolve().as_uri()}?mode=ro', uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        names = [n.strip() for n in PartyStats._COLUMNS.split(',')]
+        try:
+            for row in db.execute('SELECT * FROM events ORDER BY id'):
+                values = {n: row[n] for n in names if n in row.keys() and row[n] is not None}
+                if isinstance(values.get('amount'), int) and isinstance(values.get('timestamp'), float):
+                    values['inferred_target'] = bool(values.get('inferred_target'))
+                    saved.append(Event(**values))
+        except (sqlite3.Error, TypeError):
+            pass  # keep the rows before the damage
+    stats.add_many(saved)
+    return len(saved)
 
 
 def finish_interrupted_rotation(stats, data_dir: Path) -> Path | None:

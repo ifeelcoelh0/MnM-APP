@@ -1,14 +1,12 @@
 """Real v0.7 failure samples and v0.8 session-state regression tests."""
 import os
 from pathlib import Path
-import sqlite3
 import tempfile
 import unittest
 from unittest import mock
 
 from engine import PartyConfig, PartyStats, parse_line
 from session_lifecycle import SessionClock, archive_and_rotate
-from reconciler import Reconciler
 
 CFG = PartyConfig('Tu', ['Brindelforas','Quero','Grolm','Dawnmere','Tolvaro'], pets={}, aliases={})
 
@@ -85,24 +83,6 @@ class RejectedCombatLines(unittest.TestCase):
                 ev=parse_line(row['ocr_line'],CFG,100)
                 self.assertEqual(len(ev),1)
                 self.assertEqual(ev[0].amount,int(row['apparent_amount']))
-
-class IncrementalScrollTests(unittest.TestCase):
-    def test_roi_is_fail_closed_without_confirmed_visual_line_ids(self):
-        r=Reconciler()
-        r.feed(['old1', 'old2', 'old3'])
-        baseline=r.previous.copy()
-        rows,state=r.feed_delta(['old3','old3'],18)
-        self.assertEqual(rows,[])
-        self.assertEqual(state,'uncertain-incremental')
-        self.assertEqual(r.previous,baseline)
-        self.assertEqual(r.uncertain_frames,1)
-
-    def test_missing_rows_are_not_fabricated(self):
-        r=Reconciler(); r.feed(['old1','old2'])
-        rows,state=r.feed_delta(['new1'],36)
-        self.assertEqual(rows,[])
-        self.assertEqual(state,'uncertain-incremental')
-        self.assertEqual(r.uncertain_frames,1)
 
 class SessionTransitions(unittest.TestCase):
     def test_archive_then_rotate_preserves_snapshot_and_config(self):
@@ -195,10 +175,9 @@ class GraphicalRosterFlow(unittest.TestCase):
                 r=tk.Tk()
                 try:
                     a=app.App(r)
-                    a.player_choice.set('Jumel')
-                    a.add_party_player()
+                    a.group.add('Jumel')
                     self.assertIn('Jumel',a.config.members)
-                    a.remove_party_player('Jumel')
+                    a.group.remove('Jumel')
                     self.assertNotIn('Jumel',a.config.members)
                     self.assertIn('Jumel',a.roster.names)
                     a.close()
