@@ -352,6 +352,7 @@ class Tracker:
     def _follow_effect(self, m):
         mob = self.targets.number_at(m.target, m.timestamp) if m.target else None
         if m.kind == 'death':
+            self.durations.died(m.target)
             current, mob = self.targets.died(m.target)
             if current and mob is None:
                 self.timers.on_target_death(m.target, m.timestamp)

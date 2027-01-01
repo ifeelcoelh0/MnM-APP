@@ -196,16 +196,26 @@ class Measured(Folder):
         self.assertIsNone(DurationBook(path, notices).of('Arcane Frailty'))
         self.assertEqual(len(notices), 1)
 
+    def test_an_end_after_a_death_is_of_another_enemy(self):
+        book = DurationBook()
+        book.started('Arcane Frailty', 'a bat', 1.0)
+        book.started('Arcane Frailty', 'a rat', 1.0)
+        book.died('A bat')
+        book.ended('Arcane Frailty', 'a bat', 80.0)
+        book.ended('Arcane Frailty', 'a rat', 16.0)
+        self.assertEqual({k: list(v) for k, v in book.samples.items()}, {'arcane frailty': [15.0]})
+
     def test_only_unknown_durations_are_measured(self):
         config = PartyConfig('Pedra', [], {}, {}, {'Pedra': 'Spellblade'})
-        board = timers.TimerBoard(config, BASE, lambda ability: 15)
-        timer = board.start('Arcane Frailty', 'a bat', 100.0)
-        self.assertEqual((timer.duration, timer.reasons), (15, [timers.MEASURED]))
+        board = timers.TimerBoard(config, BASE, lambda ability: 40)
+        timer = board.start('Implosion', 'a bat', 100.0)
+        self.assertEqual((timer.duration, timer.reasons), (40, [timers.MEASURED]))
+        self.assertEqual(board.start('Arcane Frailty', 'a bat', 100.0).duration, 15)
         self.assertEqual(board.start_by_hand('Mesmerize', 'a bat', 100.0).duration, 30)
 
     def test_a_shared_message_only_counts_for_its_class(self):
         line = "a bat's movements begin to slow."
-        for class_name, found in (('Spellblade', 'Kinetic Adherence'), ('Druid', None)):
+        for class_name, found in (('Spellblade', 'Kinetic Siphon'), ('Druid', None)):
             moment = MomentReader(PartyConfig('Pedra', [], {}, {}, {'Pedra': class_name}), BASE).read(line, 1.0)
             self.assertEqual(moment and moment.ability, found)
 
@@ -222,12 +232,17 @@ class SameName(unittest.TestCase):
         self.assertEqual((first.label, second.label, again.label), ('a bat', 'a bat (2)', 'a bat'))
         self.assertNotIn(timers.SAME_NAME, second.reasons + again.reasons)
 
+    def test_a_proc_that_repeats_renews_its_timer(self):
+        self.board.start('Kinetic Siphon', 'a bat', 100.0)
+        again = self.board.start('Kinetic Siphon', 'a bat', 105.0)
+        self.assertEqual((self.board.active(106.0), again.label, again.remaining(106.0)), ([again], 'a bat', 59.0))
+
     def test_a_death_takes_the_debuffs_of_that_one(self):
         self.board.start('Arcane Frailty', 'a bat', 100.0)
         self.board.on_target_death('a bat', 101.0)
         self.assertEqual(self.board.active(101.0), [])
-        self.board.start('Arcane Frailty', 'a bat', 102.0)
-        self.board.start('Arcane Frailty', 'a bat', 103.0)
+        self.board.start('Arcane Frailty', 'a bat', 102.0, mob=1)
+        self.board.start('Arcane Frailty', 'a bat', 103.0, mob=2)
         self.board.on_target_death('a bat', 104.0)  # which of the two is not known
         self.assertEqual(len(self.board.active(104.0)), 2)
 
@@ -252,6 +267,14 @@ class InTheApp(AppCase):
         self.assertEqual((view.target, view.on_target, [row[1] for row in view.elsewhere]), ('a rat', [], ['Arcane Frailty: a bat']))
         view = self.say('You hit a bat for 5 points of damage.', 'You have slain a bat!')
         self.assertEqual((view.target, view.on_target, view.elsewhere), ('', [], []))
+
+    def test_known_debuffs_count_down_at_once(self):
+        now = time.time()
+        view = self.say('You hit a bat for 5 points of damage.', "a bat's movements begin to slow.",
+                        'a bat adheres to the ground.', at=now)
+        self.assertEqual({row[1]: row[2] for row in view.on_target}, {'Kinetic Siphon': '60 s', 'Kinetic Adherence': '5 s'})
+        view = self.say('Your Kinetic Adherence wears off of a bat.', at=now + 0.1)
+        self.assertEqual([row[1] for row in view.on_target], ['Kinetic Siphon'])
 
     def test_hits_of_others_and_damage_shields_do_not_choose_it(self):
         view = self.say('You hit a bat for 5 points of damage.', 'Grolm hits a rat for 5 points of damage.',

@@ -11,7 +11,7 @@ from pathlib import Path
 from safe_store import read_json, write_json
 
 KEEP = 20  # pairs of each ability; old ones leave, because levels change durations
-ENOUGH, SHARE = 4, 0.6  # pairs that must agree, and what part of all of them
+ENOUGH, SHARE = 3, 0.6  # pairs that must agree, and what part of all of them
 MAX_S = 3600
 
 
@@ -48,6 +48,11 @@ class DurationBook:
         if since is not None and 0 < at - since <= MAX_S:
             self.samples[ability.casefold()].append(round(at - since, 1))
             self.dirty = True
+
+    def died(self, target: str):
+        """Its effects went with it: an end read later is of another one with the same name."""
+        name = target.casefold()
+        self._started = {key: at for key, at in self._started.items() if key[1] != name}
 
     def forget_running(self):
         """The reading stopped: an end or a new start may have passed unseen."""

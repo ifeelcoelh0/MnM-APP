@@ -102,7 +102,8 @@ class TimerBoard:
                     t.doubt(SAME_NAME)
             # Nobody repeats an effect that has most of its time left: it is on
             # another target with the same name. Otherwise the oldest one is renewed.
-            early = [t for t in same if t.duration and t.remaining(at) > t.duration / 2]
+            # A proc is not chosen: it repeats at any moment on the one being hit.
+            early = [] if entry.proc else [t for t in same if t.duration and t.remaining(at) > t.duration / 2]
             renewed = min((t for t in same if t not in early), key=lambda t: t.started, default=None)
         if renewed:
             timer.number = renewed.number
