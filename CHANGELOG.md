@@ -1,5 +1,12 @@
 # History of M&M Companion (formerly M&M Party Meter)
 
+## v0.9.0-beta18: Debuffs that count down
+
+- **Kinetic Siphon, Kinetic Adherence and Arcane Frailty** count down from the first time: 60, 5 and 15 seconds.
+- "Movements begin to slow" is now shown as Kinetic Siphon. It was taken for Kinetic Adherence, whose end never matched, so the countdown never came.
+- An effect that repeats by itself renews its timer, instead of looking like a second enemy with the same name.
+- Other unknown durations are learned after three uses that agree, and an enemy that died no longer spoils them.
+
 ## v0.9.0-beta17: Tidied up inside
 
 Nothing new to learn: the same features, with these problems fixed.

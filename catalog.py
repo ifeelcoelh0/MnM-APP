@@ -40,6 +40,7 @@ class Ability:
     duration_s: int | None = None
     rank_durations: tuple[tuple[str, int], ...] = ()
     breaks_on_damage: bool = False
+    proc: bool = False  # comes by itself with the hits, so it may repeat at any moment
     start: tuple[str, ...] = ()  # messages, with {target}
     end: tuple[str, ...] = ()
     status: str = 'listed'
@@ -87,7 +88,7 @@ def parse_ability(row: dict, default_source='') -> Ability:
     return Ability(name.strip(), known.get(str(class_name).strip().casefold(), ''), category,
                    whole(row.get('level'), 'level', 200), whole(row.get('duration_s'), 'duration', MAX_DURATION_S),
                    tuple(sorted((r.upper(), whole(d, 'duration', MAX_DURATION_S)) for r, d in ranks.items())),
-                   row.get('breaks_on_damage') is True, messages('start'), messages('end'), status,
+                   row.get('breaks_on_damage') is True, row.get('proc') is True, messages('start'), messages('end'), status,
                    str(row.get('source') or default_source))
 
 
